@@ -1,18 +1,38 @@
 #include "server/Application.hpp"
 #include "VideoPipeline.hpp"
 #include "video/TestVideoSource.hpp"
-#include <iostream>
 #include <glib-unix.h>
+#include <iostream>
 #include <memory>
 
 const std::vector<ProfileInfo> Application::kDefaultCatalog = {
-    {.name = "hd", .width = 1920, .height = 1080, .fps = 30, .bitrateKbps = 4000, .url = proto::rtspUrlFor(proto::kRtspPort, "hd")},
-    {.name = "sd", .width = 1280, .height = 720, .fps = 30, .bitrateKbps = 2000, .url = proto::rtspUrlFor(proto::kRtspPort, "sd")},
-    {.name = "low", .width = 854, .height = 480, .fps = 30, .bitrateKbps = 800, .url = proto::rtspUrlFor(proto::kRtspPort, "low")},
-    {.name = "thumb", .width = 640, .height = 360, .fps = 30, .bitrateKbps = 300, .url = proto::rtspUrlFor(proto::kRtspPort, "thumb")},
+    {.name = "hd",
+     .width = 1920,
+     .height = 1080,
+     .fps = 30,
+     .bitrateKbps = 4000,
+     .url = proto::rtspUrlFor(proto::kRtspPort, "hd")},
+    {.name = "sd",
+     .width = 1280,
+     .height = 720,
+     .fps = 30,
+     .bitrateKbps = 2000,
+     .url = proto::rtspUrlFor(proto::kRtspPort, "sd")},
+    {.name = "low",
+     .width = 854,
+     .height = 480,
+     .fps = 30,
+     .bitrateKbps = 800,
+     .url = proto::rtspUrlFor(proto::kRtspPort, "low")},
+    {.name = "thumb",
+     .width = 640,
+     .height = 360,
+     .fps = 30,
+     .bitrateKbps = 300,
+     .url = proto::rtspUrlFor(proto::kRtspPort, "thumb")},
 };
 
-Application::Application(): m_host(kDefaultCatalog)
+Application::Application() : m_host(kDefaultCatalog)
 {
     for (const ProfileInfo &profile : kDefaultCatalog)
     {
@@ -59,33 +79,37 @@ bool Application::initialize(int argc, char **argv)
     {
         std::cerr << "Signal handlers not installed: Ctrl+C will use the default (kill) action." << std::endl;
     }
-    PipelineOutcome re {};
+    PipelineOutcome re{};
     re = m_host.setVideoSource(std::move(videoSource));
     if (!re.ok)
     {
         std::cerr << "Failed to set video source\n";
         std::cerr << re.error;
-        return false; 
+        return false;
     }
     re = m_host.setupPipeline();
     if (!re.ok)
     {
         std::cerr << "Failed to setup host pipeline source\n";
         std::cerr << re.error;
-        return false; 
+        return false;
     }
     m_rtsp = std::make_unique<RtspProfileServer>(m_host);
     if (!attachPipelineEvents())
     {
         std::cerr << "Failed to attach pipeline event\n";
-        return false; 
+        return false;
     }
+
+    m_rtsp->setViewerDeltaCallback(
+        [&](const std::string &name, std::int32_t viewerDelta) { updateProfileViewers(name, viewerDelta); });
+
     re = m_rtsp->attach(*m_context);
     if (!re.ok)
     {
         std::cerr << "Failed to attach rtsp event\n";
         std::cerr << re.error;
-        return false; 
+        return false;
     }
     return true;
 }
@@ -147,8 +171,7 @@ bool Application::installSignalHandlers()
     //
     // NOTE: g_source_remove(id) does NOT work for a non-default context (it
     // only looks in the default one). Hold the GSource* and destroy it.
-    auto attachSignalSource = [this](int signum) -> GSource *
-    {
+    auto attachSignalSource = [this](int signum) -> GSource * {
         GSource *source = g_unix_signal_source_new(signum);
         if (!source)
         {
@@ -178,8 +201,9 @@ bool Application::attachPipelineEvents()
     {
         return false;
     }
-    if (!m_host.attachBusWatch(m_context, [this](PipelineEvent event, const std::string &message)
-                                   { onPipelineEvent(event, message); })
+    if (!m_host
+             .attachBusWatch(m_context, [this](PipelineEvent event,
+                                               const std::string &message) { onPipelineEvent(event, message); })
              .ok)
     {
         return false;
@@ -204,6 +228,18 @@ void Application::onPipelineEvent(PipelineEvent event, const std::string &messag
         break;
     default:
         break;
+    }
+}
+void Application::updateProfileViewers(const std::string &name, std::int32_t viewerDelta)
+{
+    std::lock_guard<std::mutex> lock(m_stateMutex);
+    for (const auto &profile : m_host.profiles())
+    {
+        if (profile.name == name)
+        {
+            m_host.setProfileViewers(name, viewerDelta);
+            break;
+        }
     }
 }
 

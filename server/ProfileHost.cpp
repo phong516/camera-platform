@@ -166,6 +166,21 @@ PipelineOutcome ProfileHost::setProfileState(const std::string &name, const std:
     it->get()->setState(state, lastError);
     return PipelineOutcome::success();
 }
+PipelineOutcome ProfileHost::setProfileViewers(const std::string &name, std::int32_t viewerDelta)
+{
+    auto it =
+        std::find_if(m_profileBins.begin(), m_profileBins.end(),
+                     [&](const std::unique_ptr<ProfileBin> &profileBin) { return profileBin->profile().name == name; });
+    if (it == m_profileBins.end())
+    {
+        return PipelineOutcome::failure("Profile not found");
+    }
+    if (!it->get()->adjustViewers(viewerDelta))
+    {
+        return PipelineOutcome::failure("Reach limit of viewers");
+    }
+    return PipelineOutcome::success();
+}
 PipelineOutcome ProfileHost::attachBusWatch(GMainContext *context, PipelineEventCallback callback)
 {
     if (!context || !callback)

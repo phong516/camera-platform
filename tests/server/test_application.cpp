@@ -3,7 +3,9 @@
 
 #include "common/Protocol.hpp"
 #include "model/SystemStatus.hpp"
+#define private public
 #include "server/Application.hpp"
+#undef private
 #include "tests/TestSupport.hpp"
 
 namespace
@@ -148,6 +150,16 @@ int main()
         CHECK_EQ(app.profiles().size(), 4u);
         CHECK(findProfile(app.profiles(), "missing") == nullptr);
         CHECK(findProfile(app.profiles(), "hd")->state == proto::kStateReady);
+
+        // Viewer deltas are owned by Application and forwarded to ProfileHost.
+        app.updateProfileViewers("hd", +1);
+        CHECK_EQ(findProfile(app.profiles(), "hd")->viewers, 1u);
+        app.updateProfileViewers("hd", -1);
+        CHECK_EQ(findProfile(app.profiles(), "hd")->viewers, 0u);
+        app.updateProfileViewers("hd", -1);
+        CHECK_EQ(findProfile(app.profiles(), "hd")->viewers, 0u);
+        app.updateProfileViewers("missing", +1);
+        CHECK(findProfile(app.profiles(), "missing") == nullptr);
 
         // Status is host-level state, unaffected by profile switches.
         const SystemStatus status = app.systemStatus();

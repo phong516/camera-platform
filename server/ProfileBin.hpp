@@ -14,7 +14,7 @@
 /// buffers to the RTSP bridge; the valve is the runtime on/off switch.
 class ProfileBin
 {
-public:
+  public:
     explicit ProfileBin(ProfileInfo profile);
     ~ProfileBin();
 
@@ -42,7 +42,9 @@ public:
     /// Returns false for an unknown state without changing the profile.
     bool setState(const std::string &state, const std::string &lastError = {});
 
-private:
+    bool adjustViewers(std::int32_t viewerDelta);
+
+  private:
     ProfileInfo m_profile;
     GstElement *m_bin{nullptr};
     GstElement *m_valve{nullptr};

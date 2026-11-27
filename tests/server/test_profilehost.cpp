@@ -83,6 +83,28 @@ int main()
     CHECK(!invalidState.error.empty());
     CHECK(host.profiles()[0].state == proto::kStateReady);
 
+    // Viewer counts change only through signed updates and never become negative.
+    CHECK(host.setProfileViewers("hd", +1).ok);
+    CHECK(host.profiles()[0].viewers == 1u);
+
+    CHECK(host.setProfileViewers("hd", +1).ok);
+    CHECK(host.profiles()[0].viewers == 2u);
+
+    CHECK(host.setProfileViewers("hd", -1).ok);
+    CHECK(host.profiles()[0].viewers == 1u);
+
+    CHECK(host.setProfileViewers("hd", -1).ok);
+    CHECK(host.profiles()[0].viewers == 0u);
+
+    const PipelineOutcome underflow = host.setProfileViewers("hd", -1);
+    CHECK(!underflow.ok);
+    CHECK(!underflow.error.empty());
+    CHECK(host.profiles()[0].viewers == 0u);
+
+    const PipelineOutcome missingViewers = host.setProfileViewers("missing", +1);
+    CHECK(!missingViewers.ok);
+    CHECK(!missingViewers.error.empty());
+
     const PipelineOutcome missing = host.setProfileEnabled("missing", true);
     CHECK(!missing.ok);
     CHECK(!missing.error.empty());

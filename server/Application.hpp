@@ -111,6 +111,9 @@ private:
     bool attachPipelineEvents(); // PUSH: ProfileHost raises plain-C++ events
     void onPipelineEvent(PipelineEvent event, const std::string &message);
 
+    /// Applies a signed viewer-count change under m_stateMutex.
+    void updateProfileViewers(const std::string &name, std::int32_t viewerDelta);
+
     static gboolean onUnixSignal(gpointer userData);
 
     GMainLoop *m_mainLoop{nullptr};

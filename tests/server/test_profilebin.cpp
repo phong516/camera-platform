@@ -32,6 +32,17 @@ int main()
     CHECK(bin.profile().lastError.empty());
     CHECK(!bin.setState("unknown"));
     CHECK(bin.profile().state == proto::kStateReady);
+
+    CHECK_EQ(bin.profile().viewers, 0u);
+    bin.adjustViewers(+1);
+    CHECK_EQ(bin.profile().viewers, 1u);
+    bin.adjustViewers(+1);
+    CHECK_EQ(bin.profile().viewers, 2u);
+    bin.adjustViewers(-1);
+    CHECK_EQ(bin.profile().viewers, 1u);
+    bin.adjustViewers(-1);
+    CHECK_EQ(bin.profile().viewers, 0u);
+
     CHECK(bin.createElement() != nullptr);
     CHECK(!bin.isDropped());
 

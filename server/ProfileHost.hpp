@@ -52,6 +52,11 @@ public:
                                     const std::string &state,
                                     const std::string &lastError = {});
 
+    /// Applies a signed change (+1/-1) to the owned profile's viewer count;
+    /// the count must not become negative. Fails for an unknown name.
+    /// The caller must synchronize this with other accesses to profile state.
+    PipelineOutcome setProfileViewers(const std::string &name, std::int32_t viewerDelta);
+
     /// PUSH events: installs a bus watch on `context` and reports every
     /// ERROR/WARNING/EOS through `callback` on that context. Requires a set-up
     /// pipeline; replaces any previous watch + callback. The watch follows the

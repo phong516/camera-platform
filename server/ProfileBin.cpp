@@ -2,6 +2,7 @@
 #include "Protocol.hpp"
 #include "glib-object.h"
 #include "gst/gstobject.h"
+#include <limits>
 
 ProfileBin::ProfileBin(ProfileInfo profile): m_profile(profile)
 {
@@ -122,5 +123,18 @@ bool ProfileBin::setState(const std::string &state,
     }
     m_profile.state = state;
     m_profile.lastError = lastError;
+    return true;
+}
+bool ProfileBin::adjustViewers(std::int32_t viewerDelta)
+{
+    if (viewerDelta < 0 && m_profile.viewers < static_cast<std::uint32_t>(-viewerDelta))
+    {
+        return false;
+    }
+    if ( viewerDelta > 0 && std::numeric_limits<std::uint32_t>::max() - static_cast<std::uint32_t>(viewerDelta) <= m_profile.viewers)
+    {
+        return false;
+    }
+    m_profile.viewers += viewerDelta;
     return true;
 }
