@@ -101,8 +101,10 @@ bool Application::initialize(int argc, char **argv)
         return false;
     }
 
-    m_rtsp->setViewerDeltaCallback(
-        [&](const std::string &name, std::int32_t viewerDelta) { updateProfileViewers(name, viewerDelta); });
+    m_rtsp->setProfileEventCallback([&](const std::string &name, RtspProfileServer::ProfileEvent event) {
+        updateProfileEvent(name, event);
+        return true;
+    });
 
     re = m_rtsp->attach(*m_context);
     if (!re.ok)
@@ -230,17 +232,24 @@ void Application::onPipelineEvent(PipelineEvent event, const std::string &messag
         break;
     }
 }
-void Application::updateProfileViewers(const std::string &name, std::int32_t viewerDelta)
+
+bool Application::updateProfileEvent(const std::string &name, RtspProfileServer::ProfileEvent event)
 {
     std::lock_guard<std::mutex> lock(m_stateMutex);
-    for (const auto &profile : m_host.profiles())
+    switch (event)
     {
-        if (profile.name == name)
-        {
-            m_host.setProfileViewers(name, viewerDelta);
-            break;
-        }
+    case RtspProfileServer::ProfileEvent::MediaConfigured:
+        return m_host.setProfileEnabled(name, true).ok;
+    case RtspProfileServer::ProfileEvent::MediaPrepared:
+        return m_host.setProfileState(name, proto::kStateLive).ok;
+    case RtspProfileServer::ProfileEvent::MediaUnprepared:
+        return m_host.setProfileEnabled(name, false).ok;
+    case RtspProfileServer::ProfileEvent::ViewerJoined:
+        return m_host.setProfileViewers(name, +1).ok;
+    case RtspProfileServer::ProfileEvent::ViewerLeft:
+        return m_host.setProfileViewers(name, -1).ok;
     }
+    return false;
 }
 
 gboolean Application::onUnixSignal(gpointer userData)

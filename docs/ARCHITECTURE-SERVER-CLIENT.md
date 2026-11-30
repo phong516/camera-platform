@@ -1,7 +1,8 @@
 # Camera Platform - Server / Client Split
 
-> Status: **Phase 1 (restructure) is implemented and the build is green.**
-> The profile pipeline itself (Phase 2) is not built yet.
+> Status: the shared profile pipeline and RTSP bridge exist. The viewer-driven
+> lifecycle in sections 3.5-3.6 is a **target**, not yet implemented: current
+> clients still send HTTP on/off requests and the server applies them directly.
 >
 > Revision 3 adds the implemented tree in section 5. Revision 2 changed the profile
 > pool to **one shared pipeline with a valve per profile**, not one process per
@@ -31,7 +32,7 @@ browser alongside it). The client never links GStreamer.
                     |  camera-server  (supervisor, headless)        |
                     |                                               |
                     |   web/WebServer  -->  ProfileManager          |
-                    |   :8080  REST API      |  profile on/off,     |
+                    |   :8080  REST API      |  profile catalog,    |
                     |   + static HTML page   |  state, viewer count |
                     +------------------------+----------------------+
                                              | control socket
@@ -163,61 +164,74 @@ the RTSP media lifecycle, not GStreamer element state (section 3.1).
 
 | State | Meaning | Valve / CPU | Entered when |
 | --- | --- | --- | --- |
-| `off` | disabled by the control plane; the mount is not intended for viewers | `drop=true`, ~0 | server starts; `POST .../off` |
-| `ready` | enabled and available, no RTSP media prepared | open or closed by policy | `POST .../on`; last viewer leaves (`media unprepared`) |
-| `live` | RTSP media prepared, at least one client on the mount | `drop=false`, 1 encode | first viewer attaches (`media prepared`) |
+| `off` | idle; the mount remains available for a new viewer | `drop=true`, ~0 | idle startup; shared media unprepared |
+| `ready` | shared RTSP media is being prepared | `drop=false`, 1 encode | first viewer requests the mount (`media-configure`) |
+| `live` | shared RTSP media is prepared | `drop=false`, 1 encode | `media prepared` |
 | `error` | pipeline or encoder failure; `lastError` says why | unchanged | error on the pipeline bus |
 
 ```text
-                 POST .../on
-        +---------------------------+
-        |                           v
-      off                         ready <----------+
-        ^                           |             |
-        |  POST .../off             | media       | media unprepared
-        +---------------------------+ prepared    | (last viewer leaves)
-                                    v             |
-                                  live -----------+
+  off -- media-configure --> ready -- prepared --> live
+   ^                                               |
+   +------------ unprepared (last viewer) ---------+
+```
+
+Target sequence for two viewers of the same profile:
+
+```mermaid
+sequenceDiagram
+    participant A as Viewer A
+    participant B as Viewer B
+    participant RTSP as RTSP server
+    participant Media as Shared media
+    participant Host as Profile host
+
+    Note over Host: Pipeline PLAYING; idle valve closed
+    A->>RTSP: Request profile mount
+    RTSP->>Media: Create media (media-configure)
+    RTSP->>Host: Wire appsrc; open valve (ready)
+    Host-->>Media: Encoded frames via appsink / appsrc
+    Media-->>RTSP: Prepared (live)
+    RTSP-->>A: RTSP video
+    B->>RTSP: Request same profile mount
+    RTSP-->>B: RTSP video from shared media
+    A->>RTSP: Disconnect
+    Note over B,Host: Viewer B continues; valve stays open
+    B->>RTSP: Disconnect
+    Media-->>RTSP: Unprepared after last viewer
+    RTSP->>Host: Unwire appsrc; close valve (off)
 ```
 
 Transition rules:
 
-- **`media prepared` -> `live`.** Fires when the shared RTSP media is prepared for
-  the first viewer. A second concurrent viewer of the same mount does not fire it
-  again; the profile is already `live`.
-- **`media unprepared` -> `ready`.** Fires when the last viewer leaves and the
-  shared media is torn down. If the profile was disabled while it was live, the
-  target is `off`, because `off` is the control-plane decision.
-- **`off` means disabled, not merely "zero viewers".** Zero viewers returns an
-  enabled profile to `ready`; only `POST .../off` moves it to `off`.
-- **`error` wins until the profile is turned on again.** A pipeline/encoder error
-  reports `error` + `lastError`; `POST .../on` clears it back to `ready`.
-- A reconnect after `unprepared` creates a new media object, so it goes
-  `ready -> live` again through a fresh `prepared`.
+- **`media-configure` -> `ready`.** Wire the new appsrc and open the valve before
+  media preparation so the bridge can provide frames. A concurrent viewer uses
+  the same shared media and must not reopen or duplicate the encoder.
+- **`prepared` -> `live`.** The media is ready to serve viewers.
+- **`unprepared` -> `off`.** When the shared media is torn down after its last
+  viewer leaves, release its appsrc and close the valve. Teardown can be delayed
+  after a disconnect; it is not an exact viewer-count signal.
+- **`error` must not be overwritten by teardown.** Record failures in `lastError`;
+  recovery policy is separate from the viewer lifecycle.
+- Clean up after failed preparation too. A reconnect creates new media; stale
+  teardown must not unwire it or close its valve. Synchronize profile changes
+  with web-thread access to the host.
 
 The deliberate difference from revision 1: all profiles share one pipeline, so a
 profile cannot enter a true `PAUSED`; `valve drop=true` gives the same CPU result
 (encoder not running) while the pipeline stays `PLAYING`.
 
-**Valve policy is separate from state.** A `ready` profile can be pre-warmed
-(`drop=false`, 1 encode) or lazy (`drop=true`, ~0 CPU). The default is lazy: open
-the valve when media is prepared, close it when media is unprepared. That is the
-pause-when-idle goal, and it is why `ready` does not by itself imply CPU cost.
+### 3.6 Startup and idle policy
 
-### 3.6 Two ways a profile becomes `live`
+The target is lazy: no viewer means a closed valve and no encoding for that
+profile. With the current default-async appsinks, do not start with valves closed:
+that can stall the entire pipeline. Start with valves open, confirm PLAYING, then
+close the idle valves before accepting viewers. The measured bridge lab uses this
+sequence; alternatively, `async=false` on profile appsinks was tested separately.
+See `NOTES.md` for measurements and caveats.
 
-- **Pre-warmed.** Valve opens when the profile is enabled; the branch encodes from
-  startup and the profile sits in `ready` until the first viewer makes it `live`.
-  Tune-in is instant, but it burns CPU with nobody watching. Only for a profile you
-  always want hot.
-- **Lazy (recommended default).** Valve stays closed until the first viewer requests
-  the mount; `media prepared` opens it and moves the profile to `live`. When the
-  last viewer leaves, `media unprepared` closes it and moves the profile back to
-  `ready`. Costs ~100-300 ms of settle time before the first frames (measured in
-  Phase 8), saves CPU the entire rest of the time.
-
-Lazy is the default. Pre-warm at most one profile, and only if a fast first frame
-matters more than idle CPU.
+Qt starts and stops its own RTSP player; it does not send profile on/off requests.
+The server controls the shared valve from the RTSP media lifecycle. Per-profile
+viewer counts remain useful for display but are not the valve decision mechanism.
 
 ## 4. Profile catalog
 
@@ -413,10 +427,13 @@ Things that changed shape during the restructure, worth knowing:
 | --- | --- | --- |
 | `GET` | `/api/profiles` | catalog + live state of every profile |
 | `GET` | `/api/profiles/{name}` | one profile |
-| `POST` | `/api/profiles/{name}/on` | open the valve; idempotent |
-| `POST` | `/api/profiles/{name}/off` | close the valve; frees the encoder |
 | `GET` | `/api/status` | host + supervisor health (`SystemStatus`) |
 | `GET` | `/api/health` | liveness for systemd/scripts |
+
+The target interface is read-only for profile lifecycle. Existing `POST`
+`/api/profiles/{name}/on` and `/off` routes currently change the valve directly;
+they must be retired or rejected as part of the migration, otherwise one client
+can interrupt other viewers. This document does not change the running server.
 
 `GET /api/profiles` - the one response the clients depend on:
 
@@ -440,7 +457,8 @@ Design rules:
 
 - **The server owns state; clients never guess.** A client reads `state` before
   showing a play button, and re-reads it after a disconnect.
-- **`on`/`off` are idempotent** - `200` whether it changed anything or not.
+- **Viewing is local to each client.** Starting or stopping a player connects or
+  disconnects RTSP; it does not directly command a shared valve.
 - **Errors are data, not HTTP failures**: a pipeline error reports `state: "error"`
   plus `lastError`, so one bad profile never breaks the list.
 - **No auth yet** (localhost only). A Phase 9 hardening item, not a gap.
@@ -468,7 +486,7 @@ testable in CI and scriptable without a display.
 
 ### 7.2 Browser client
 
-Phase 5 ships the control page only (list profiles, on/off, live state, no video).
+Phase 5 ships the control page only (list profiles and live state, no video).
 RTSP is not playable in a browser, so video arrives in Phase 7 as a WebRTC bridge
 (`webrtcbin` is already installed). This is why RTSP is the internal protocol: it is
 the GStreamer-native path for the Qt client, and the browser gets a separate bridge
@@ -501,7 +519,7 @@ auto-close valve at zero viewers, `ControlApi` exposing section 6. Delete the ol
 **Phase 4 - Qt client.** `ServerClient` + `StreamPlayer` + profile picker. First
 end-to-end demo: pick a profile, watch it, see the others sit at ~0 CPU.
 
-**Phase 5 - Browser control page.** Static page served by the server: list, on/off,
+**Phase 5 - Browser control page.** Static page served by the server: list and
 live state. No video.
 
 **Phase 6 - Auto-off tuning.** Grace period before closing a valve on viewer
@@ -519,11 +537,10 @@ per-profile-isolation question from section 4.2 revisited against real hardware.
 
 ## 9. Open questions
 
-1. **Auto-off vs manual.** Default is lazy: the valve closes at zero viewers, but
-   the profile stays `ready` because it is still enabled. Does the UI need a "keep
-   this profile hot" toggle for a profile the operator always wants warm?
-2. **Viewer counting.** The simplest source is the RTSP server's client count per
-   mount. Needs verification that `GstRtspServer` reports it reliably per mount.
+1. **Pre-warming.** Viewer-driven lazy switching is the target; a future operator
+  override for keeping a profile hot needs a separate design.
+2. **Viewer counting.** Obtain a reliable per-mount count for display; media
+  lifecycle controls the valve and is not an exact count of clients.
 3. **Catalog source** - compiled-in defaults, an INI/JSON file, or generated units.
    File-based is friendlier for embedded provisioning.
 4. **Queue sizing per branch.** Default is 200 buffers. With `x264enc` on a slow

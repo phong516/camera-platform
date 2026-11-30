@@ -28,19 +28,19 @@ Rectangle {
         }
         Label {
             id: action
-            text: root.statusText
+            text: root.streaming ? root.statusText : "off"
         }
         Label {
             id: resolution
-            text: root.resolution
+            text: root.streaming ? root.resolution : "0x0"
         }
         Label {
             id: fps
-            text: root.fps + " fps"
+            text: (root.streaming ? root.fps : 0) + " fps"
         }
         Label {
             id: bitrate
-            text: root.bitrateKbps + " Mbps"
+            text: (root.streaming ? root.bitrateKbps : 0) + " Kbps"
         }
         Label {
             id: latency

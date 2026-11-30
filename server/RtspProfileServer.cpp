@@ -35,6 +35,8 @@ RtspProfileServer::RtspProfileServer(ProfileHost &host, std::uint16_t port) : m_
     gst_rtsp_server_set_service(m_server, std::to_string(m_port).c_str());
     GstRTSPMountPoints *mounts = gst_rtsp_server_get_mount_points(m_server);
 
+    g_signal_connect(m_server, "client-connected", G_CALLBACK(onClientConnected), (gpointer)this);
+
     const gchar *launch = "( appsrc name=profile_src is-live=true format=time do-timestamp=true ! h264parse ! "
                           "rtph264pay name=pay0 pt=96 config-interval=1 )";
     for (auto &profile : m_host.profiles())
@@ -46,8 +48,6 @@ RtspProfileServer::RtspProfileServer(ProfileHost &host, std::uint16_t port) : m_
         mount->factory = gst_rtsp_media_factory_new();
         gst_rtsp_media_factory_set_launch(mount->factory, launch);
         gst_rtsp_media_factory_set_shared(mount->factory, TRUE);
-
-        g_signal_connect(m_server, "client-connected", G_CALLBACK(onClientConnected), (gpointer)mount.get());
 
         g_signal_connect(mount->factory, "media-configure", G_CALLBACK(onMediaConfigure), (gpointer)mount.get());
 
@@ -67,10 +67,7 @@ RtspProfileServer::~RtspProfileServer()
     detach();
     g_object_unref(m_server);
 }
-void RtspProfileServer::setViewerDeltaCallback(ViewerDeltaCallback callback)
-{
-    m_viewerDeltaCallback = callback;
-}
+
 PipelineOutcome RtspProfileServer::attach(GMainContext &context)
 {
     if (!m_server)
@@ -120,6 +117,7 @@ void RtspProfileServer::onMediaPrepared(GstRTSPMedia *media, gpointer userData)
 {
     Mount *mount = static_cast<Mount *>(userData);
     std::lock_guard<std::mutex> lock(mount->mutex);
+    mount->owner->m_host.setProfileEnabled(mount->name, true);
     g_print("[server] Profile %s started serving\n", mount->name.c_str());
 }
 void RtspProfileServer::onMediaUnprepared(GstRTSPMedia *media, gpointer userData)
@@ -127,7 +125,8 @@ void RtspProfileServer::onMediaUnprepared(GstRTSPMedia *media, gpointer userData
     Mount *mount = static_cast<Mount *>(userData);
     std::lock_guard<std::mutex> lock(mount->mutex);
     g_clear_object(&mount->appSrc);
-
+    
+    mount->owner->m_host.setProfileEnabled(mount->name, false);
     g_print("[server] Profile %s stopped serving\n", mount->name.c_str());
 }
 GstFlowReturn RtspProfileServer::onNewSample(GstAppSink *sink, gpointer userData)
@@ -159,17 +158,18 @@ GstFlowReturn RtspProfileServer::onNewSample(GstAppSink *sink, gpointer userData
 void RtspProfileServer::onClientConnected(GstRTSPServer *self, GstRTSPClient *object, gpointer user_data)
 {
     Mount *mount = static_cast<Mount *>(user_data);
-    if (mount->owner->m_viewerDeltaCallback)
-    {
-        mount->owner->m_viewerDeltaCallback(mount->name, +1);
-    }
+    std::lock_guard<std::mutex> lock(mount->mutex);
     g_signal_connect(object, "closed", G_CALLBACK(onClosed), user_data);
+    g_signal_connect(object, "play-request", G_CALLBACK(onPlayRequest), user_data);
+    g_signal_connect(object, "teardown-request", G_CALLBACK(onTeardownRequest), user_data);
 }
 void RtspProfileServer::onClosed(GstRTSPClient *self, gpointer user_data)
 {
     Mount *mount = static_cast<Mount *>(user_data);
-    if (mount->owner->m_viewerDeltaCallback)
+    std::lock_guard<std::mutex> lock(mount->mutex);
+    if (mount->owner->m_profileEventCallback)
     {
-        mount->owner->m_viewerDeltaCallback(mount->name, -1);
+        mount->owner->m_profileEventCallback(mount->name, RtspProfileServer::ProfileEvent::ViewerLeft);
     }
+    g_print("[server] 1 client just disconnected to Profile %s \n", mount->name.c_str());
 }

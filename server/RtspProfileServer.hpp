@@ -30,7 +30,16 @@ class ProfileHost;
 class RtspProfileServer
 {
   public:
-    using ViewerDeltaCallback = std::function<void(const std::string &, std::int32_t)>;
+    enum class ProfileEvent
+    {
+        MediaConfigured,
+        MediaPrepared,
+        MediaUnprepared,
+        ViewerJoined,
+        ViewerLeft
+    };
+
+    using ProfileEventCallback = std::function<bool(const std::string &, ProfileEvent)>;
 
     explicit RtspProfileServer(ProfileHost &host, std::uint16_t port = proto::kRtspPort);
     ~RtspProfileServer();
@@ -40,9 +49,8 @@ class RtspProfileServer
     RtspProfileServer(RtspProfileServer &&) = delete;
     RtspProfileServer &operator=(RtspProfileServer &&) = delete;
 
-    /// Register before attach. The callback receives a mount name and a signed
-    /// viewer-count change (+1/-1); its target must outlive RTSP callbacks.
-    void setViewerDeltaCallback(ViewerDeltaCallback callback);
+    /// Register before attach; the callback target must outlive RTSP callbacks.
+    void setProfileEventCallback(ProfileEventCallback callback);
 
     /// Adds mounts and attaches to context. A second attach fails; detach is
     /// safe to call more than once.
@@ -56,7 +64,7 @@ class RtspProfileServer
 
     ProfileHost &m_host;
     std::uint16_t m_port;
-    ViewerDeltaCallback m_viewerDeltaCallback;
+    ProfileEventCallback m_profileEventCallback;
     GstRTSPServer *m_server{nullptr};
     std::vector<std::unique_ptr<Mount>> m_mounts;
     GSource *m_source{nullptr};
@@ -73,6 +81,8 @@ class RtspProfileServer
     static void onMediaPrepared(GstRTSPMedia *media, gpointer userData);
     static void onMediaUnprepared(GstRTSPMedia *media, gpointer userData);
     static GstFlowReturn onNewSample(GstAppSink *sink, gpointer userData);
-    static void onClientConnected(GstRTSPServer *self, GstRTSPClient *object, gpointer user_data);
-    static void onClosed(GstRTSPClient *self, gpointer user_data);
+    static void onClientConnected(GstRTSPServer *self, GstRTSPClient *client, gpointer userData);
+    static void onPlayRequest(GstRTSPClient *client, GstRTSPContext *context, gpointer userData);
+    static void onTeardownRequest(GstRTSPClient *client, GstRTSPContext *context, gpointer userData);
+    static void onClosed(GstRTSPClient *client, gpointer userData);
 };

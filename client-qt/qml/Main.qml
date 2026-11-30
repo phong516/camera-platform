@@ -30,12 +30,21 @@ ApplicationWindow {
         }
         Settings {
             id: settings
-            onStartChanged:
-            {
-                if (settings.start && settings.selectedProfile)
-                {
-                    backend.play(settings.selectedProfile)
-                    camera.start = true
+            onSelectedProfileChanged: {
+                if (!settings.selectedProfile || settings.play == false) {
+                    return;
+                }
+            }
+            onPlayChanged: {
+                if (!settings.selectedProfile) {
+                    return;
+                }
+                if (settings.play == true) {
+                    backend.play(settings.selectedProfile.name);
+                    camera.play = true;
+                } else {
+                    camera.play = false;
+                    backend.stop();
                 }
             }
             profiles: backend.profiles

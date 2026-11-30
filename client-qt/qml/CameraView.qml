@@ -34,7 +34,6 @@ Item {
     id: root
     property var profile: []
     property bool play: false
-    property bool stop: false
     MediaPlayer {
         id: player
         source: root.profile ? root.profile.url : ""
@@ -48,17 +47,10 @@ Item {
         fillMode: VideoOutput.PreserveAspectFit
     }
     onPlayChanged: {
-        if (play)
-        {
-            stop: false
-            player.play()
-        }
-    } 
-    onStopChanged: {
-        if (stop)
-        {
-            play: true
-            player.stop()
+        if (play) {
+            player.play();
+        } else {
+            player.stop();
         }
     }
 }

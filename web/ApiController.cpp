@@ -61,12 +61,12 @@ void ApiController::registerRoutes(WebServer &server)
         //	GET	/api/profiles/{name}
         server.route("GET", std::string(proto::kApiProfiles) + '/' + profile.name.c_str(),
                      [this](const HttpRequest &request) { return getProfile(request); });
-        //	POST	/api/profiles/{name}/on
-        server.route("POST", proto::profileActionPath(profile.name, proto::kActionOn),
-                     [this](const HttpRequest &request) { return onProfile(request); });
-        //	POST	/api/profiles/{name}/off
-        server.route("POST", proto::profileActionPath(profile.name, proto::kActionOff),
-                     [this](const HttpRequest &request) { return offProfile(request); });
+        // //	POST	/api/profiles/{name}/on
+        // server.route("POST", proto::profileActionPath(profile.name, proto::kActionOn),
+        //              [this](const HttpRequest &request) { return onProfile(request); });
+        // //	POST	/api/profiles/{name}/off
+        // server.route("POST", proto::profileActionPath(profile.name, proto::kActionOff),
+        //              [this](const HttpRequest &request) { return offProfile(request); });
     }
 }
 HttpResponse ApiController::getHealth(const HttpRequest &request)

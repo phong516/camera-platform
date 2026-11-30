@@ -78,5 +78,4 @@ class CameraBackend : public QObject
     QString m_selectedProfile;
     QString m_lastError;
     bool m_streaming{false};
-    mutable QMutex m_mutex;
 };

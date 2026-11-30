@@ -10,8 +10,7 @@ Rectangle {
     property string resolution: ""
     property int fps: 0
     readonly property var selectedProfile: profiles.find(profile => profile.name == profilesList.currentText)
-    property bool start: false
-    property bool stop: false
+    property bool play: false
     ColumnLayout {
         id: content
         anchors.fill: parent
@@ -43,17 +42,9 @@ Rectangle {
         }
         RowLayout {
             Button {
-                text: "Start"
+                text: root.play ? "Stop" : "Start"
                 onClicked: {
-                    root.start = true
-                    root.stop = false
-                }
-            }
-            Button {
-                text: "Stop"
-                onClicked: {
-                    root.stop = true
-                    root.start = false
+                    root.play = !root.play;
                 }
             }
         }
