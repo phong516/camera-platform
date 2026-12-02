@@ -36,7 +36,12 @@ public:
 
     PipelineOutcome setVideoSource(std::unique_ptr<VideoSource> source);
     PipelineOutcome setupPipeline();
-    PipelineOutcome play();
+
+    /// Moves the pipeline to PLAYING and then closes every profile valve, so
+    /// startup is lazy: no viewer means no encoder running, while the mounts
+    /// stay available. Waits for the PLAYING commit first (a valve dropped
+    /// during preroll starves the branch sink and freezes the pipeline).
+    PipelineOutcome init();
     PipelineOutcome stop();
 
     PipelineOutcome setProfileEnabled(const std::string &name, bool enabled);
@@ -58,13 +63,25 @@ public:
     PipelineOutcome setProfileViewers(const std::string &name, std::int32_t viewerDelta);
 
     /// PUSH events: installs a bus watch on `context` and reports every
-    /// ERROR/WARNING/EOS through `callback` on that context. Requires a set-up
-    /// pipeline; replaces any previous watch + callback. The watch follows the
-    /// bus through stop()/play(), and is detached by the destructor's
-    /// cleanup() before the pipeline element goes away - no event can fire
-    /// mid-teardown.
+    /// ERROR/WARNING/EOS through `callback` on that context. An ERROR whose
+    /// source element sits inside a profile branch is routed to the
+    /// profile-error callback instead (see setProfileErrorCallback), so one
+    /// failing encoder does not look fatal. Requires a set-up pipeline; replaces
+    /// any previous watch + callback. The watch follows the bus through
+    /// stop()/play(), and is detached by the destructor's cleanup() before the
+    /// pipeline element goes away - no event can fire mid-teardown.
     PipelineOutcome attachBusWatch(GMainContext *context, PipelineEventCallback callback);
     void detachBusWatch();
+
+    /// Reports a bus ERROR that could be traced to one branch, as
+    /// (profileName, message). Attributed errors are not fatal: they are left
+    /// to the caller to record (ProfileHost itself does not touch the state, so
+    /// the caller can serialize the write with its other profile access). With
+    /// no callback installed, an attributed error is reported as
+    /// PipelineEvent::Error instead. Errors posted from outside every branch
+    /// always stay PipelineEvent::Error.
+    using ProfileErrorCallback = std::function<void(const std::string &profileName, const std::string &message)>;
+    void setProfileErrorCallback(ProfileErrorCallback callback);
 
     /// Returns profile configuration as values, independent of branch lifetime.
     std::vector<ProfileInfo> profiles() const;
@@ -90,11 +107,17 @@ private:
     // Bus watch (mirrors VideoPipeline's): plain-C++ events pushed to the
     // caller's context, so Application never touches GstMessage/GstBus.
     PipelineEventCallback m_appCallback{nullptr};
+    ProfileErrorCallback m_profileErrorCallback{nullptr};
     GSource *m_busSource{nullptr};
 
     using MessageParse = std::function<void(GstMessage *, GError **, gchar **)>;
 
-    static gboolean onBusMessageStatic(gpointer userData);
+    static gboolean onBusMessageStatic(GstBus *bus, GstMessage *message, gpointer userData);
     void handleBusMessage(GstMessage *msg);
     static std::string parseMessage(GstMessage *msg, MessageParse parser);
+
+    /// Returns the profile whose branch contains `object`, walking the parent
+    /// chain up to the pipeline. Empty when the object is outside every branch
+    /// (source, tee, pipeline itself), which means the error is not per-profile.
+    std::string profileNameForElement(GstObject *object) const;
 };

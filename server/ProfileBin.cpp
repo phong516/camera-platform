@@ -59,7 +59,7 @@ GstElement *ProfileBin::createElement()
     gst_util_set_object_arg(G_OBJECT(enc), "tune", "zerolatency");
     g_object_set(enc, "key-int-max", m_profile.fps, "bitrate", m_profile.bitrateKbps, NULL);
 
-    g_object_set(m_appSink, "emit-signals", TRUE, NULL);
+    g_object_set(m_appSink, "emit-signals", TRUE, "sync", FALSE, NULL);
 
     setDrop(false);
 

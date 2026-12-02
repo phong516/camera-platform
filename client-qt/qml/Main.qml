@@ -83,6 +83,11 @@ ApplicationWindow {
             profiles: backend.profiles
             Layout.fillWidth: true
         }
+        ErrorBanner {
+            Layout.fillWidth: true
+            lastError: backend.lastError
+            profileError: settings.selectedProfile ? settings.selectedProfile.lastError : ""
+        }
     }
 
     CameraBackend {

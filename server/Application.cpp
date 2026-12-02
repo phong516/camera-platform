@@ -112,10 +112,14 @@ bool Application::initialize(int argc, char **argv)
 
 void Application::run()
 {
-    // Idle closing needs a profile appsink with async=false first: with the
-    // default async sink, a valve dropped right after PLAYING freezes its branch
-    // permanently and reopening never rescues it (NOTES.md, lab-async-appsink).
-    m_host.play();
+    // init() starts PLAYING with every valve open, waits for the commit, then
+    // closes them: idle startup without the preroll stall (NOTES.md).
+    PipelineOutcome re = m_host.init();
+    if (!re.ok)
+    {
+        std::cerr << "Failed to initialize host pipeline\n";
+        std::cerr << re.error;
+    }
     if (m_mainLoop)
     {
         g_main_loop_run(m_mainLoop);
@@ -200,6 +204,11 @@ bool Application::attachPipelineEvents()
     {
         return false;
     }
+    // A branch error is profile data, not a process failure: ProfileHost routes
+    // it here by element ancestry instead of through onPipelineEvent().
+    m_host.setProfileErrorCallback([this](const std::string &profileName, const std::string &message) {
+        onProfileError(profileName, message);
+    });
     if (!m_host
              .attachBusWatch(m_context, [this](PipelineEvent event,
                                                const std::string &message) { onPipelineEvent(event, message); })
@@ -228,6 +237,15 @@ void Application::onPipelineEvent(PipelineEvent event, const std::string &messag
     default:
         break;
     }
+}
+
+void Application::onProfileError(const std::string &profileName, const std::string &message)
+{
+    {
+        std::lock_guard<std::mutex> lock(m_stateMutex);
+        m_host.setProfileState(profileName, proto::kStateError, message);
+    }
+    std::cerr << "Profile " << profileName << " error: " << message << std::endl;
 }
 
 bool Application::updateProfileEvent(const std::string &name, RtspProfileServer::ProfileEvent event)
