@@ -9,6 +9,38 @@ ApplicationWindow {
     visible: true
     visibility: Window.Maximized
     flags: Qt.Window | Qt.WindowTitleHint | Qt.WindowSystemMenuHint | Qt.WindowCloseButtonHint | Qt.WindowMinimizeButtonHint
+
+    // The catalog is refreshed every few seconds, so selectedProfile gets a new
+    // JS object even when the name did not change. Track the name actually
+    // playing to avoid treating a state refresh as a profile switch.
+    property string activeProfileName: ""
+
+    function startStream() {
+        if (!settings.play || !settings.selectedProfile) {
+            return;
+        }
+        root.activeProfileName = settings.selectedProfile.name;
+        backend.play(settings.selectedProfile.name);
+        camera.play = true;
+    }
+
+    function stopStream() {
+        camera.play = false;
+        backend.stop();
+    }
+
+    function switchStream() {
+        // Same effect as changing quality on YouTube: tear down the current
+        // RTSP session, then start the newly selected profile's mount.
+        if (!settings.selectedProfile) {
+            return;
+        }
+        root.activeProfileName = settings.selectedProfile.name;
+        camera.play = false;
+        // Let the old TEARDOWN and the source rebind settle before reconnecting.
+        Qt.callLater(function() { root.startStream(); });
+    }
+
     ColumnLayout {
         id: columnLayout
         anchors.fill: parent
@@ -31,20 +63,21 @@ ApplicationWindow {
         Settings {
             id: settings
             onSelectedProfileChanged: {
-                if (!settings.selectedProfile || settings.play == false) {
+                if (!settings.play || !settings.selectedProfile) {
                     return;
                 }
+                // The catalog refresh creates a new selectedProfile object even
+                // when the name is unchanged; only a real name change switches.
+                if (settings.selectedProfile.name === root.activeProfileName) {
+                    return;
+                }
+                root.switchStream();
             }
             onPlayChanged: {
-                if (!settings.selectedProfile) {
-                    return;
-                }
                 if (settings.play == true) {
-                    backend.play(settings.selectedProfile.name);
-                    camera.play = true;
+                    root.startStream();
                 } else {
-                    camera.play = false;
-                    backend.stop();
+                    root.stopStream();
                 }
             }
             profiles: backend.profiles

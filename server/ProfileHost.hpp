@@ -43,11 +43,11 @@ public:
     bool profileEnabled(const std::string &name) const;
 
     /// Updates one profile's reported state without touching its valve. This is
-    /// the state-owner seam used by the RTSP adapter: media prepared -> live,
-    /// media unprepared -> ready. The control plane keeps using
-    /// setProfileEnabled() for off/ready. Returns failure for an unknown profile
-    /// or a state outside proto::kState*; a successful update replaces
-    /// lastError (empty for non-error states).
+    /// the state-owner seam used by the RTSP adapter: media prepared -> live.
+    /// Off/ready go through setProfileEnabled(); a profile already in error is
+    /// left alone so teardown cannot erase the reason. Returns failure for an
+    /// unknown profile or a state outside proto::kState*; a successful update
+    /// replaces lastError (empty for non-error states).
     PipelineOutcome setProfileState(const std::string &name,
                                     const std::string &state,
                                     const std::string &lastError = {});

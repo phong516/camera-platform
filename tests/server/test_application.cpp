@@ -151,15 +151,91 @@ int main()
         CHECK(findProfile(app.profiles(), "missing") == nullptr);
         CHECK(findProfile(app.profiles(), "hd")->state == proto::kStateReady);
 
-        // Viewer deltas are owned by Application and forwarded to ProfileHost.
-        app.updateProfileViewers("hd", +1);
+        // updateProfileEvent is the RTSP -> Application seam. The RTSP media
+        // lifecycle owns the valve (section 3.6): configured -> ready, prepared
+        // -> live, unprepared -> off. Viewer events only move the count, so one
+        // client can never stop another viewer's stream.
+        using Event = RtspProfileServer::ProfileEvent;
+        const ProfileInfo *hd = findProfile(app.profiles(), "hd");
+        CHECK(hd != nullptr);
+        CHECK_EQ(hd->viewers, 0u);
+
+        CHECK(app.setProfileEnabled("hd", false));
+        CHECK_EQ(findProfile(app.profiles(), "hd")->state, std::string(proto::kStateOff));
+        CHECK(!app.m_host.profileEnabled("hd"));
+
+        // A PLAY/TEARDOWN pair with no media lifecycle leaves the valve alone.
+        CHECK(app.updateProfileEvent("hd", Event::ViewerJoined));
         CHECK_EQ(findProfile(app.profiles(), "hd")->viewers, 1u);
-        app.updateProfileViewers("hd", -1);
+        CHECK_EQ(findProfile(app.profiles(), "hd")->state, std::string(proto::kStateOff));
+        CHECK(!app.m_host.profileEnabled("hd"));
+        CHECK(app.updateProfileEvent("hd", Event::ViewerLeft));
         CHECK_EQ(findProfile(app.profiles(), "hd")->viewers, 0u);
-        app.updateProfileViewers("hd", -1);
+        CHECK(!app.updateProfileEvent("hd", Event::ViewerLeft)); // count cannot go negative
         CHECK_EQ(findProfile(app.profiles(), "hd")->viewers, 0u);
-        app.updateProfileViewers("missing", +1);
+        CHECK(!app.m_host.profileEnabled("hd"));
+
+        // media-configure opens the valve before preparation (off -> ready);
+        // prepared publishes live.
+        CHECK(app.updateProfileEvent("hd", Event::MediaConfigured));
+        CHECK(app.m_host.profileEnabled("hd"));
+        CHECK_EQ(findProfile(app.profiles(), "hd")->state, std::string(proto::kStateReady));
+        CHECK(app.updateProfileEvent("hd", Event::MediaPrepared));
+        CHECK_EQ(findProfile(app.profiles(), "hd")->state, std::string(proto::kStateLive));
+
+        // Viewers joining and leaving a live profile never demote or stop it.
+        CHECK(app.updateProfileEvent("hd", Event::ViewerJoined));
+        CHECK_EQ(findProfile(app.profiles(), "hd")->viewers, 1u);
+        CHECK_EQ(findProfile(app.profiles(), "hd")->state, std::string(proto::kStateLive));
+        CHECK(app.updateProfileEvent("hd", Event::ViewerJoined));
+        CHECK_EQ(findProfile(app.profiles(), "hd")->viewers, 2u);
+        CHECK_EQ(findProfile(app.profiles(), "hd")->state, std::string(proto::kStateLive));
+        CHECK(app.updateProfileEvent("hd", Event::ViewerLeft));
+        CHECK_EQ(findProfile(app.profiles(), "hd")->viewers, 1u);
+        CHECK(app.m_host.profileEnabled("hd"));
+        CHECK_EQ(findProfile(app.profiles(), "hd")->state, std::string(proto::kStateLive));
+
+        // The last viewer leaving keeps the shared media live until it is
+        // actually unprepared, so a viewer joining in that window re-uses the
+        // prepared media instead of wedging the profile in ready.
+        CHECK(app.updateProfileEvent("hd", Event::ViewerLeft));
+        CHECK_EQ(findProfile(app.profiles(), "hd")->viewers, 0u);
+        CHECK(app.m_host.profileEnabled("hd"));
+        CHECK_EQ(findProfile(app.profiles(), "hd")->state, std::string(proto::kStateLive));
+        CHECK(app.updateProfileEvent("hd", Event::ViewerJoined));
+        CHECK_EQ(findProfile(app.profiles(), "hd")->viewers, 1u);
+        CHECK_EQ(findProfile(app.profiles(), "hd")->state, std::string(proto::kStateLive));
+        CHECK(app.updateProfileEvent("hd", Event::ViewerLeft));
+        CHECK_EQ(findProfile(app.profiles(), "hd")->viewers, 0u);
+
+        // A repeated configure of the already-live shared media must not demote
+        // it: a second viewer must not reset live -> ready.
+        CHECK(app.updateProfileEvent("hd", Event::MediaConfigured));
+        CHECK_EQ(findProfile(app.profiles(), "hd")->state, std::string(proto::kStateLive));
+
+        // unprepare closes the valve and reports off.
+        CHECK(app.updateProfileEvent("hd", Event::MediaUnprepared));
+        CHECK(!app.m_host.profileEnabled("hd"));
+        CHECK_EQ(findProfile(app.profiles(), "hd")->state, std::string(proto::kStateOff));
+
+        // Section 3.5: teardown must not overwrite error or clear its reason.
+        CHECK(app.setProfileEnabled("hd", true));
+        CHECK(app.m_host.setProfileState("hd", proto::kStateError, "encoder failed").ok);
+        CHECK(app.updateProfileEvent("hd", Event::MediaUnprepared));
+        CHECK_EQ(findProfile(app.profiles(), "hd")->state, std::string(proto::kStateError));
+        CHECK_EQ(findProfile(app.profiles(), "hd")->lastError, std::string("encoder failed"));
+        CHECK(app.m_host.profileEnabled("hd")); // error leaves the valve untouched
+        CHECK(app.updateProfileEvent("hd", Event::MediaConfigured));
+        CHECK_EQ(findProfile(app.profiles(), "hd")->state, std::string(proto::kStateError));
+        CHECK(app.setProfileEnabled("hd", false)); // recovery is a separate policy
+
+        // Unknown profiles never create an entry and report failure.
+        CHECK(!app.updateProfileEvent("missing", Event::ViewerJoined));
         CHECK(findProfile(app.profiles(), "missing") == nullptr);
+        CHECK(!app.updateProfileEvent("missing", Event::MediaPrepared));
+        CHECK(!app.updateProfileEvent("", Event::ViewerLeft));
+        CHECK(!app.updateProfileEvent("missing", Event::MediaConfigured));
+        CHECK(!app.updateProfileEvent("missing", Event::MediaUnprepared));
 
         // Status is host-level state, unaffected by profile switches.
         const SystemStatus status = app.systemStatus();

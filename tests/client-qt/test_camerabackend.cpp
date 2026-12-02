@@ -37,6 +37,8 @@ int main(int argc, char *argv[])
     CHECK_EQ(backend.bitrateKbps(), 0.0);
     CHECK_EQ(backend.cpuPercent(), 0.0);
     CHECK(!backend.streaming());
+    CHECK(backend.statusText() == QString(proto::kStateOff));
+    CHECK(backend.resolution() == QStringLiteral("0x0"));
     CHECK(backend.lastError().isEmpty());
     CHECK(backend.profiles().isEmpty());
 
@@ -59,8 +61,10 @@ int main(int argc, char *argv[])
     CHECK(parsed[1].toMap()["name"].toString() == QStringLiteral("low"));
 
     // --- play() selects the profile the read-only properties project --------
+    // Selecting a profile is not streaming: the status bar stays gated on the
+    // server's live state, so a ready profile still reads as not streaming.
     backend.play(QStringLiteral("hd"));
-    CHECK(backend.streaming());
+    CHECK(!backend.streaming());
     CHECK(backend.statusText() == QString(proto::kStateReady));
     CHECK(backend.resolution() == QStringLiteral("1920x1080"));
     CHECK_EQ(backend.fps(), 30);
@@ -75,8 +79,27 @@ int main(int argc, char *argv[])
     CHECK_EQ(backend.bitrateKbps(), 800.0);
     CHECK_EQ(backend.cpuPercent(), 3.25);
 
+    // live -> off must notify QML, otherwise the status bar keeps stale values.
+    int cameraChanges = 0;
+    QObject::connect(&backend, &CameraBackend::cameraChanged, &backend,
+                     [&cameraChanges]() { ++cameraChanges; });
+    const QByteArray lowStopped =
+        snapshot("{\"name\":\"hd\",\"width\":1920,\"height\":1080,\"fps\":30,"
+                 "\"bitrateKbps\":4000,\"state\":\"ready\","
+                 "\"url\":\"rtsp://127.0.0.1:8554/hd\",\"viewers\":0,"
+                 "\"cpuPercent\":12.5,\"lastError\":\"\"},"
+                 "{\"name\":\"low\",\"width\":854,\"height\":480,\"fps\":15,"
+                 "\"bitrateKbps\":800,\"state\":\"off\","
+                 "\"url\":\"rtsp://127.0.0.1:8554/low\",\"viewers\":0,"
+                 "\"cpuPercent\":0.0,\"lastError\":\"\"}");
+    CHECK(backend.applySnapshot(lowStopped));
+    CHECK(!backend.streaming());
+    CHECK_EQ(cameraChanges, 1);
+
     backend.stop();
     CHECK(!backend.streaming());
+    CHECK(backend.statusText() == QString(proto::kStateOff));
+    CHECK(backend.resolution() == QStringLiteral("0x0"));
     backend.stop(); // idempotent
     CHECK(!backend.streaming());
 

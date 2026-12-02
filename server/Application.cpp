@@ -34,10 +34,6 @@ const std::vector<ProfileInfo> Application::kDefaultCatalog = {
 
 Application::Application() : m_host(kDefaultCatalog)
 {
-    for (const ProfileInfo &profile : kDefaultCatalog)
-    {
-        setProfileEnabled(profile.name, false);
-    }
 }
 
 Application::~Application()
@@ -101,10 +97,8 @@ bool Application::initialize(int argc, char **argv)
         return false;
     }
 
-    m_rtsp->setProfileEventCallback([&](const std::string &name, RtspProfileServer::ProfileEvent event) {
-        updateProfileEvent(name, event);
-        return true;
-    });
+    m_rtsp->setProfileEventCallback(
+        [this](const std::string &name, RtspProfileServer::ProfileEvent event) { updateProfileEvent(name, event); });
 
     re = m_rtsp->attach(*m_context);
     if (!re.ok)
@@ -118,6 +112,9 @@ bool Application::initialize(int argc, char **argv)
 
 void Application::run()
 {
+    // Idle closing needs a profile appsink with async=false first: with the
+    // default async sink, a valve dropped right after PLAYING freezes its branch
+    // permanently and reopening never rescues it (NOTES.md, lab-async-appsink).
     m_host.play();
     if (m_mainLoop)
     {
@@ -236,15 +233,41 @@ void Application::onPipelineEvent(PipelineEvent event, const std::string &messag
 bool Application::updateProfileEvent(const std::string &name, RtspProfileServer::ProfileEvent event)
 {
     std::lock_guard<std::mutex> lock(m_stateMutex);
+    const auto stateOf = [this](const std::string &profileName) -> std::string {
+        for (const ProfileInfo &profile : m_host.profiles())
+        {
+            if (profile.name == profileName)
+            {
+                return profile.state;
+            }
+        }
+        return {};
+    };
     switch (event)
     {
     case RtspProfileServer::ProfileEvent::MediaConfigured:
+        // The valve must open before the media prepares: the branch appsink has
+        // to produce a buffer or "prepared" never fires. A reconfigure of an
+        // already live shared media must not demote it to ready, and a profile
+        // in error keeps its state (section 3.5: recovery is a separate policy).
+        if (const std::string state = stateOf(name);
+            state == proto::kStateLive || state == proto::kStateError)
+        {
+            return true;
+        }
         return m_host.setProfileEnabled(name, true).ok;
     case RtspProfileServer::ProfileEvent::MediaPrepared:
         return m_host.setProfileState(name, proto::kStateLive).ok;
     case RtspProfileServer::ProfileEvent::MediaUnprepared:
+        // Section 3.5: teardown must not overwrite error or clear its reason.
+        if (stateOf(name) == proto::kStateError)
+        {
+            return true;
+        }
         return m_host.setProfileEnabled(name, false).ok;
     case RtspProfileServer::ProfileEvent::ViewerJoined:
+        // Section 3.6: viewer counts are for display only. The valve follows
+        // the RTSP media lifecycle, so one client can never stop another.
         return m_host.setProfileViewers(name, +1).ok;
     case RtspProfileServer::ProfileEvent::ViewerLeft:
         return m_host.setProfileViewers(name, -1).ok;
