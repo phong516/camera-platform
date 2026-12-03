@@ -1,8 +1,9 @@
 # Camera Platform - Server / Client Split
 
 > Status: the shared profile pipeline and RTSP bridge exist. The viewer-driven
-> lifecycle in sections 3.5-3.6 is a **target**, not yet implemented: current
-> clients still send HTTP on/off requests and the server applies them directly.
+> lifecycle in sections 3.5-3.6 is implemented: clients start/stop their own
+> RTSP player and the server opens/closes the valve from media events. The HTTP
+> control plane is read-only for profile lifecycle.
 >
 > Revision 3 adds the implemented tree in section 5. Revision 2 changed the profile
 > pool to **one shared pipeline with a valve per profile**, not one process per
@@ -430,10 +431,9 @@ Things that changed shape during the restructure, worth knowing:
 | `GET` | `/api/status` | host + supervisor health (`SystemStatus`) |
 | `GET` | `/api/health` | liveness for systemd/scripts |
 
-The target interface is read-only for profile lifecycle. Existing `POST`
-`/api/profiles/{name}/on` and `/off` routes currently change the valve directly;
-they must be retired or rejected as part of the migration, otherwise one client
-can interrupt other viewers. This document does not change the running server.
+The interface is read-only for profile lifecycle. There are no per-profile
+enable/disable routes, so the router rejects any such path as unknown and one
+client can never interrupt other viewers.
 
 `GET /api/profiles` - the one response the clients depend on:
 

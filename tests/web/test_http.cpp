@@ -29,7 +29,7 @@ int main()
     // --- request with a body ---
     {
         const std::string raw =
-            "POST /api/config HTTP/1.1\r\n"
+            "POST /api/echo HTTP/1.1\r\n"
             "Content-Type: application/json\r\n"
             "\r\n"
             "{\"width\":1280,\"height\":720}";
@@ -37,7 +37,7 @@ int main()
         HttpRequest request;
         CHECK(parseRequest(raw, request));
         CHECK_EQ(request.method, std::string("POST"));
-        CHECK_EQ(request.path, std::string("/api/config"));
+        CHECK_EQ(request.path, std::string("/api/echo"));
         CHECK_EQ(request.body, std::string("{\"width\":1280,\"height\":720}"));
     }
 

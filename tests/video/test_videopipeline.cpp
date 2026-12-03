@@ -13,7 +13,7 @@
 ///
 /// What is asserted, per the VideoPipeline.hpp contract:
 ///   - every operation answers PipelineOutcome; failures carry a non-empty
-///     `error` and produce no g_critical log noise;
+///     `error`;
 ///   - setup refuses a missing source and refuses re-entrant setup;
 ///   - the default AutoVideoSink adapter is active until setVideoSink();
 ///   - setCaps() stores pre-setup and applies live post-setup;
@@ -22,7 +22,9 @@
 ///   - attachBusWatch() requires a set-up pipeline and a real callback, and a
 ///     second attach replaces the watch.
 /// Not asserted here: an event actually FIRING (needs a driven GMainContext
-/// loop and is timing-sensitive); the Application exercises that path.
+/// loop and is timing-sensitive); the Application exercises that path. Also
+/// not asserted: GStreamer's own g_critical messages on the sentinel query
+/// paths - the header promises the -1 return, not stderr silence.
 int main()
 {
     gst_init(nullptr, nullptr);

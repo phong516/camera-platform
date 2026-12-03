@@ -18,7 +18,7 @@ The new shape:
 
 ```text
   camera-server (:8080)          supervisor, headless
-        |  on/off per profile, viewer counts
+        |  profile status (read-only), viewer counts
         v
   camera-profile  (ONE process, ONE pipeline)
         |
@@ -382,17 +382,10 @@ Add an HTTP control interface.
 
 > **Superseded by the profile-based control plane** in
 > [docs/ARCHITECTURE-SERVER-CLIENT.md](docs/ARCHITECTURE-SERVER-CLIENT.md)
-> section 6: `GET /api/status`, `GET /api/health`, `GET /api/profiles`, and the
-> per-profile `/on` / `/off` routes (constants in `common/Protocol.hpp`). The
-> endpoints below were never implemented and are no longer the contract.
-
-Example API:
-
-GET  /api/status
-POST /api/camera/start
-POST /api/camera/stop
-GET  /api/config
-POST /api/config
+> section 6: `GET /api/status`, `GET /api/health`, `GET /api/profiles`, and
+> `GET /api/profiles/{name}` (constants in `common/Protocol.hpp`). The interface
+> is read-only for profile lifecycle; it replaces the never-implemented example
+> API from the original plan.
 
 Architecture:
 

@@ -14,9 +14,9 @@
 /// the Phase 4 HTTP client and for tests, so the wire shape below is the real
 /// GET /api/profiles response (see model/Profile.hpp).
 ///
-/// Not covered here: refresh() costs a live HTTP round trip and play()/stop()
-/// are specified to call the control API - both need a fake server and a Qt
-/// event loop, which is a separate test.
+/// Not covered here: refresh() costs a live HTTP round trip, and play()/stop()
+/// only select/clear the profile locally (the RTSP player drives the server's
+/// state) - both need a fake server and a Qt event loop, a separate test.
 
 namespace
 {
@@ -119,9 +119,16 @@ int main(int argc, char *argv[])
     CHECK(!backend.applySnapshot(QByteArray("null")));
     CHECK_EQ(errors, 3);
 
+    // /api/profiles always sends "profiles" as an array. A different type is
+    // not an empty catalog; it is an unusable payload and must be rejected.
+    CHECK(!backend.applySnapshot(QByteArray("{\"profiles\":42}")));
+    CHECK(!backend.lastError().isEmpty());
+    CHECK_EQ(errors, 4);
+
     // A rejected payload never replaces the last good catalog.
     CHECK_EQ(backend.profiles().size(), 2);
-    CHECK(backend.profiles()[0].toMap()["name"].toString() == QStringLiteral("hd"));
+    if (backend.profiles().size() == 2)
+        CHECK(backend.profiles()[0].toMap()["name"].toString() == QStringLiteral("hd"));
 
     // --- a new snapshot replaces the catalog, it does not append ------------
     CHECK(backend.applySnapshot(snapshot("{\"name\":\"thumb\",\"width\":320,\"height\":180,\"fps\":5,"

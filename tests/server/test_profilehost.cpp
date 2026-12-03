@@ -41,13 +41,24 @@ int main()
     CHECK(host.appSinkForProfile("hd") != nullptr);
     CHECK(host.appSinkForProfile("sd") != nullptr);
     CHECK(host.appSinkForProfile("missing") == nullptr);
-    CHECK(host.profileEnabled("hd"));
+
+    // init() is the documented lazy-startup step: reach PLAYING first, then
+    // close every valve. setupPipeline() alone deliberately leaves them open
+    // for the preroll commit, so assert the contract on init(), not on setup.
+    CHECK(host.init().ok);
+    CHECK(!host.profileEnabled("hd"));
+    CHECK(!host.profileEnabled("sd"));
+    CHECK(host.profiles()[0].state == proto::kStateOff);
+    CHECK(host.profiles()[1].state == proto::kStateOff);
+
+    CHECK(host.setProfileEnabled("sd", true).ok);
     CHECK(host.profileEnabled("sd"));
+    CHECK(host.profiles()[1].state == proto::kStateReady);
 
     const PipelineOutcome disabled = host.setProfileEnabled("hd", false);
     CHECK(disabled.ok);
     CHECK(!host.profileEnabled("hd"));
-    CHECK(host.profileEnabled("sd"));
+    CHECK(host.profileEnabled("sd")); // disabling hd leaves sd alone
 
     const PipelineOutcome enabled = host.setProfileEnabled("hd", true);
     CHECK(enabled.ok);

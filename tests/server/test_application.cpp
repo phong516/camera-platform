@@ -36,11 +36,11 @@ const ProfileInfo *findProfile(const std::vector<ProfileInfo> &profiles,
 /// Sections 1 and 2 exercise a constructor-only Application: the assertions
 /// there must hold regardless of how the .cpp wires the host, so they check
 /// return codes and catalog VALUES, not valve-derived state. Section 3 runs
-/// behind initialize() and asserts the phase-2 state contract directly
-/// (default off, enable -> ready). It is the executable spec for the
-/// Application.cpp integration: if it fails, the .cpp does not honor the
-/// contract yet (e.g. branches left open by setup, or state merged from a
-/// desired record instead of the valve).
+/// behind initialize() + the run()-time host init() and asserts the phase-2
+/// state contract directly (lazy off, enable -> ready). It is the executable
+/// spec for the Application.cpp integration: if it fails, the .cpp does not
+/// honor the contract yet (e.g. branches left open by setup, or state merged
+/// from a desired record instead of the valve).
 int main()
 {
     // --- Catalog served as data (constructor only, no gst_init) ---------------
@@ -114,13 +114,20 @@ int main()
         Application app;
         CHECK(app.initialize(argc, argv));
 
-        // Default: everything off once the pipeline is wired up.
+        // run()'s first step is host().init(): reach PLAYING, wait for the
+        // commit, then close every valve. run() itself blocks on the main loop,
+        // so exercise that step directly. Without it, "off" would only be the
+        // untouched ProfileInfo default and would not prove lazy startup.
+        CHECK(app.m_host.init().ok);
+
+        // Default: everything off and every branch valve closed.
         const std::vector<ProfileInfo> initial = app.profiles();
         CHECK_EQ(initial.size(), 4u);
         for (const ProfileInfo &profile : initial)
         {
             CHECK_EQ(profile.state, std::string(proto::kStateOff));
             CHECK_EQ(profile.url, proto::rtspUrlFor(proto::kRtspPort, profile.name));
+            CHECK(!app.m_host.profileEnabled(profile.name));
         }
 
         // Enabling flips exactly the named profile to ready.

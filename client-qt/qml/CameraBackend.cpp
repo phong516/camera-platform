@@ -118,6 +118,14 @@ bool CameraBackend::applySnapshot(const QByteArray &json)
     }
 
     const bool wasStreaming = streaming();
+
+    if (doc.toVariant().toMap()["profiles"].typeId() != QMetaType::QVariantList)
+    {
+        m_lastError = "Json profiles is not a list";
+        emit errorOccurred();
+        return false;
+    }
+
     QVariantList newProfiles = doc.toVariant().toMap()["profiles"].toList();
     if (newProfiles != m_profiles)
     {

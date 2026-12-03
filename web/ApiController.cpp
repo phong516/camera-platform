@@ -11,14 +11,13 @@ namespace
 std::vector<std::string_view> extractPathSegment(std::string_view path, const std::string &prefix,
                                                  const char delimiter = '/')
 {
-    size_t prefixPos = path.find(prefix);
-    if (prefixPos == std::string::npos)
+    if (!path.starts_with(prefix))
     {
         return {};
     }
     std::vector<std::string_view> segments{};
 
-    path.remove_prefix(prefixPos + prefix.size());
+    path.remove_prefix(prefix.size());
 
     if (path.front() == delimiter)
     {

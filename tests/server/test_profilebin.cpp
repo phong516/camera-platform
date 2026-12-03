@@ -43,7 +43,14 @@ int main()
     bin.adjustViewers(-1);
     CHECK_EQ(bin.profile().viewers, 0u);
 
+    // The count may never go negative; the update is refused and the stored
+    // value is unchanged.
+    CHECK(!bin.adjustViewers(-1));
+    CHECK_EQ(bin.profile().viewers, 0u);
+
     CHECK(bin.createElement() != nullptr);
+    CHECK(bin.element() != nullptr);
+    CHECK(bin.appSink() != nullptr);
     CHECK(!bin.isDropped());
 
     bin.setDrop(true);
