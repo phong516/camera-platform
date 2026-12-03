@@ -49,10 +49,10 @@ Rectangle {
         Item {
             Layout.fillWidth: true
         }
-        Button {
-            id: setting
-            text: "Settings"
-            Layout.rightMargin: 5
-        }
+        // Button {
+        //     id: setting
+        //     text: "Settings"
+        //     Layout.rightMargin: 5
+        // }
     }
 }

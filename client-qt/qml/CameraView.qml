@@ -29,16 +29,21 @@
 
 import QtQuick
 import QtMultimedia
+import QtQuick.Controls
 
 Item {
     id: root
     property var profile: []
     property bool play: false
+    property bool isLoading: false
     MediaPlayer {
         id: player
         source: root.profile ? root.profile.url : ""
         videoOutput: output
-        onErrorOccurred: (error, errorString) => console.error(errorString)
+        onErrorOccurred: (error, errorString) => {
+            console.error(errorString);
+            root.isLoading = false;
+        }
     }
 
     VideoOutput {
@@ -46,11 +51,26 @@ Item {
         anchors.fill: parent
         fillMode: VideoOutput.PreserveAspectFit
     }
+
+    Connections {
+        target: output.videoSink
+        function onVideoFrameChanged(frame) {
+            root.isLoading = false;
+        }
+    }
+
+    BusyIndicator {
+        anchors.centerIn: output
+        running: root.isLoading
+        visible: root.isLoading
+    }
     onPlayChanged: {
         if (play) {
             player.play();
+            isLoading = true;
         } else {
             player.stop();
+            isLoading = false;
         }
     }
 }
