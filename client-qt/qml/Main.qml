@@ -10,6 +10,11 @@ ApplicationWindow {
     visibility: Window.Maximized
     flags: Qt.Window | Qt.WindowTitleHint | Qt.WindowSystemMenuHint | Qt.WindowCloseButtonHint | Qt.WindowMinimizeButtonHint
 
+    background: Image {
+        source: "background.png"
+        fillMode: Image.PreserveAspectCrop
+    }
+
     // The catalog is refreshed every few seconds, so selectedProfile gets a new
     // JS object even when the name did not change. Track the name actually
     // playing to avoid treating a state refresh as a profile switch.

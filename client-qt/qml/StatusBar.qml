@@ -5,7 +5,7 @@ import QtQuick.Layouts
 Rectangle {
     id: root
     implicitHeight: layout.implicitHeight * 1.25
-    color: "lightgray"
+    color: "transparent"
 
     property string statusText: "off"
     property string resolution: "0x0"
@@ -29,22 +29,27 @@ Rectangle {
         Label {
             id: action
             text: root.streaming ? root.statusText : "off"
+            color: "white"
         }
         Label {
             id: resolution
             text: root.streaming ? root.resolution : "0x0"
+            color: "white"
         }
         Label {
             id: fps
             text: (root.streaming ? root.fps : 0) + " fps"
+            color: "white"
         }
         Label {
             id: bitrate
             text: (root.streaming ? root.bitrateKbps : 0) + " Kbps"
+            color: "white"
         }
         Label {
             id: latency
             text: "0 ms"
+            color: "white"
         }
         Item {
             Layout.fillWidth: true

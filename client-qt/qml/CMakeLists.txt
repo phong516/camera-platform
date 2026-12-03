@@ -8,6 +8,14 @@
 # at this project's QML module.
 set(QT_QML_GENERATE_QMLLS_INI ON)
 
+# Static images live in client-qt/assets/, outside this module's source
+# directory. An explicit alias keeps the resource URL stable
+# (:/qt/qml/CameraPlatform/background.png) instead of embedding a ../ path.
+set(CAMERA_PLATFORM_ASSETS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../assets)
+set_source_files_properties(${CAMERA_PLATFORM_ASSETS_DIR}/background.png
+    PROPERTIES QT_RESOURCE_ALIAS background.png
+)
+
 qt_add_qml_module(camera_platform_qml
     URI CameraPlatform
     VERSION 1.0
@@ -21,6 +29,8 @@ qt_add_qml_module(camera_platform_qml
         StatusBar.qml
         Settings.qml
         ErrorBanner.qml
+    RESOURCES
+        ${CAMERA_PLATFORM_ASSETS_DIR}/background.png
     SOURCES
         CameraBackend.hpp
         CameraBackend.cpp

@@ -4,7 +4,8 @@ import QtQuick.Layouts
 
 Rectangle {
     id: root
-    color: "lightgray"
+    color: "transparent"
+    border.color: "lightgray"
     implicitHeight: content.implicitHeight
     property var profiles: []
     property string resolution: ""
@@ -21,6 +22,7 @@ Rectangle {
             rowSpacing: 5
             Label {
                 text: "Source"
+                color: "white"
             }
             ComboBox {
                 id: profilesList
@@ -29,15 +31,19 @@ Rectangle {
             }
             Label {
                 text: "Resolution"
+                color: "white"
             }
             Label {
                 text: root.selectedProfile ? root.selectedProfile.width + "x" + root.selectedProfile.height : ""
+                color: "white"
             }
             Label {
                 text: "FPS"
+                color: "white"
             }
             Label {
                 text: root.selectedProfile ? root.selectedProfile.fps : ""
+                color: "white"
             }
         }
         RowLayout {
