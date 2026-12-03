@@ -50,6 +50,7 @@ Item {
         id: output
         anchors.fill: parent
         fillMode: VideoOutput.PreserveAspectFit
+        endOfStreamPolicy: VideoOutput.KeepLastFrame
     }
 
     Connections {
