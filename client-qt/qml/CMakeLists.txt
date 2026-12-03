@@ -20,6 +20,7 @@ qt_add_qml_module(camera_platform_qml
         CameraView.qml
         StatusBar.qml
         Settings.qml
+        ErrorBanner.qml
     SOURCES
         CameraBackend.hpp
         CameraBackend.cpp

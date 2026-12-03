@@ -37,7 +37,7 @@
 ///     exist after setup, and Gst objects need gst_init), signal sources on
 ///     m_context, attachBusWatch() on m_context. No WebServer/ApiController
 ///     yet (Phase 3).
-///   - run(): host().play(), g_main_loop_run(m_mainLoop) until requestStop(),
+///   - run(): host().init(), g_main_loop_run(m_mainLoop) until requestStop(),
 ///     then stop(). gst_deinit() belongs to main.cpp, after ~Application.
 ///   - stop(): m_rtsp->detach() first (it references borrowed appsinks and
 ///     the context), then host stop, GSource cleanup, main loop unref;
@@ -111,8 +111,13 @@ private:
     bool attachPipelineEvents(); // PUSH: ProfileHost raises plain-C++ events
     void onPipelineEvent(PipelineEvent event, const std::string &message);
 
-    /// Applies a signed viewer-count change under m_stateMutex.
-    void updateProfileViewers(const std::string &name, std::int32_t viewerDelta);
+    /// Records a bus error traced to one branch as that profile's error state.
+    /// Runs on the main context; takes m_stateMutex because the web thread reads
+    /// profiles(). Does not stop the pipeline or touch the valve.
+    void onProfileError(const std::string &profileName, const std::string &message);
+
+    /// Applies a RTSP lifecycle or viewer event under m_stateMutex.
+    bool updateProfileEvent(const std::string &name, RtspProfileServer::ProfileEvent event);
 
     static gboolean onUnixSignal(gpointer userData);
 

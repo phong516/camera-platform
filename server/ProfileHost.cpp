@@ -90,7 +90,7 @@ PipelineOutcome ProfileHost::setupPipeline()
     return PipelineOutcome::success();
 }
 
-PipelineOutcome ProfileHost::play()
+PipelineOutcome ProfileHost::init()
 {
     if (!m_isLinked)
     {
@@ -99,6 +99,24 @@ PipelineOutcome ProfileHost::play()
     if (gst_element_set_state(m_pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE)
     {
         return PipelineOutcome::failure("Failed to set pipeline to PLAYING");
+    }
+    // NOTES.md: never drop a valve before PLAYING commits - a closed valve
+    // during preroll starves the branch sink and freezes the pipeline. Start
+    // with every valve open, wait for the commit, and only then go idle.
+    const GstStateChangeReturn reached =
+        gst_element_get_state(m_pipeline, nullptr, nullptr, GST_SECOND);
+    if (reached != GST_STATE_CHANGE_SUCCESS)
+    {
+        return PipelineOutcome::failure("Pipeline did not reach PLAYING");
+    }
+    // Idle startup: no viewer means no encoding. Mid-run drops are safe once the
+    // pipeline is PLAYING; Application opens a profile again on media-configure.
+    for (const auto &profileBin : m_profileBins)
+    {
+        if (!setProfileEnabled(profileBin->profile().name, false).ok)
+        {
+            return PipelineOutcome::failure("Failed to disable profile " + profileBin->profile().name);
+        }
     }
     return PipelineOutcome::success();
 }
@@ -203,7 +221,11 @@ PipelineOutcome ProfileHost::attachBusWatch(GMainContext *context, PipelineEvent
         return PipelineOutcome::failure("Failed to create bus watch");
     }
     m_appCallback = callback;
-    g_source_set_callback(m_busSource, &ProfileHost::onBusMessageStatic, this, NULL);
+    // A bus watch GSource dispatches through GstBusFunc (bus, message, data),
+    // not through a plain GSourceFunc; the cast is what gst_bus_add_watch()
+    // does internally. The message is popped and owned by the source.
+    g_source_set_callback(m_busSource, reinterpret_cast<GSourceFunc>(&ProfileHost::onBusMessageStatic), this,
+                          NULL);
     g_source_attach(m_busSource, context);
     gst_object_unref(bus);
     return PipelineOutcome::success();
@@ -218,6 +240,11 @@ void ProfileHost::detachBusWatch()
         m_busSource = nullptr;
     }
 }
+void ProfileHost::setProfileErrorCallback(ProfileErrorCallback callback)
+{
+    m_profileErrorCallback = std::move(callback);
+}
+
 std::vector<ProfileInfo> ProfileHost::profiles() const
 {
     std::vector<ProfileInfo> profileInfos{};
@@ -261,42 +288,61 @@ void ProfileHost::cleanup()
     }
     m_isLinked = false;
 }
-gboolean ProfileHost::onBusMessageStatic(gpointer userData)
+gboolean ProfileHost::onBusMessageStatic(GstBus *bus, GstMessage *message, gpointer userData)
 {
+    (void)bus;
     auto self = static_cast<ProfileHost *>(userData);
     if (!self->m_busSource)
     {
         return G_SOURCE_CONTINUE;
     }
-    GstBus *bus = gst_element_get_bus(self->m_pipeline);
-    GstMessage *msg = gst_bus_pop(bus);
-    gst_object_unref(bus);
-    if (msg)
+    // The watch source popped this message and owns it: do not pop again and do
+    // not unref it here.
+    if (message)
     {
-        self->handleBusMessage(msg);
+        self->handleBusMessage(message);
     }
-    gst_message_unref(msg);
     return G_SOURCE_CONTINUE;
 }
 void ProfileHost::handleBusMessage(GstMessage *msg)
 {
-
-    if (!msg || !m_appCallback)
+    if (!msg)
     {
         return;
     }
     switch (GST_MESSAGE_TYPE(msg))
     {
     case GST_MESSAGE_ERROR: {
-        m_appCallback(PipelineEvent::Error, parseMessage(msg, &gst_message_parse_error));
+        const std::string message = parseMessage(msg, &gst_message_parse_error);
+        if (m_profileErrorCallback)
+        {
+            const std::string profile = profileNameForElement(GST_MESSAGE_SRC(msg));
+            if (!profile.empty())
+            {
+                // One broken encoder must not stop the other profiles: report
+                // it to the profile owner instead of the fatal callback.
+                m_profileErrorCallback(profile, message);
+                break;
+            }
+        }
+        if (m_appCallback)
+        {
+            m_appCallback(PipelineEvent::Error, message);
+        }
         break;
     }
     case GST_MESSAGE_WARNING: {
-        m_appCallback(PipelineEvent::Warning, parseMessage(msg, &gst_message_parse_warning));
+        if (m_appCallback)
+        {
+            m_appCallback(PipelineEvent::Warning, parseMessage(msg, &gst_message_parse_warning));
+        }
         break;
     }
     case GST_MESSAGE_EOS: {
-        m_appCallback(PipelineEvent::EndOfStream, "End of Stream");
+        if (m_appCallback)
+        {
+            m_appCallback(PipelineEvent::EndOfStream, "End of Stream");
+        }
         break;
     }
     default:
@@ -317,4 +363,27 @@ std::string ProfileHost::parseMessage(GstMessage *msg, MessageParse parser)
     g_clear_error(&error);
     g_free(debug);
     return message;
+}
+
+std::string ProfileHost::profileNameForElement(GstObject *object) const
+{
+    // Bus error sources are usually the failing element itself (x264enc,
+    // appsink), so walk up to the branch bin that owns it. A source outside
+    // every branch (source, videoconvert, tee, pipeline) names no profile.
+    for (GstObject *current = object ? GST_OBJECT(gst_object_ref(object)) : nullptr; current != nullptr;)
+    {
+        for (const auto &profileBin : m_profileBins)
+        {
+            if (profileBin->element() == GST_ELEMENT(current))
+            {
+                const std::string name = profileBin->profile().name;
+                gst_object_unref(current);
+                return name;
+            }
+        }
+        GstObject *parent = gst_object_get_parent(current);
+        gst_object_unref(current);
+        current = parent;
+    }
+    return {};
 }

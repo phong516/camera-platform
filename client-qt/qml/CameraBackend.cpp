@@ -4,7 +4,6 @@
 #include <qcontainerfwd.h>
 #include <qjsondocument.h>
 #include <qlogging.h>
-#include <qmutex.h>
 #include <qnetworkrequest.h>
 #include <qurl.h>
 
@@ -21,7 +20,6 @@ CameraBackend::~CameraBackend()
 }
 QString CameraBackend::statusText() const
 {
-    QMutexLocker<QMutex> lock(&m_mutex);
     for (const auto &item : m_profiles)
     {
         const QVariantMap &profile = item.toMap();
@@ -30,11 +28,10 @@ QString CameraBackend::statusText() const
             return profile["state"].toString();
         }
     }
-    return proto::kStateError;
+    return proto::kStateOff;
 }
 QString CameraBackend::resolution() const
 {
-    QMutexLocker<QMutex> lock(&m_mutex);
     for (const auto &item : m_profiles)
     {
         const QVariantMap &profile = item.toMap();
@@ -43,11 +40,10 @@ QString CameraBackend::resolution() const
             return profile["width"].toString() + QString::fromLatin1("x") + profile["height"].toString();
         }
     }
-    return proto::kStateError;
+    return QStringLiteral("0x0");
 }
 int CameraBackend::fps() const
 {
-    QMutexLocker<QMutex> lock(&m_mutex);
     for (const auto &item : m_profiles)
     {
         const QVariantMap &profile = item.toMap();
@@ -60,14 +56,24 @@ int CameraBackend::fps() const
 }
 bool CameraBackend::streaming() const
 {
-
-    QMutexLocker<QMutex> lock(&m_mutex);
-    return m_streaming;
+    if (m_selectedProfile.isEmpty())
+    {
+        return false;
+    }
+    for (const auto &item : m_profiles)
+    {
+        const QVariantMap &profile = item.toMap();
+        if (profile["name"].toString() == m_selectedProfile)
+        {
+            // The server publishes live only while RTSP media is prepared.
+            return profile["state"].toString() == QString::fromLatin1(proto::kStateLive);
+        }
+    }
+    return false;
 }
 
 double CameraBackend::bitrateKbps() const
 {
-    QMutexLocker<QMutex> lock(&m_mutex);
     for (const auto &item : m_profiles)
     {
         const QVariantMap &profile = item.toMap();
@@ -80,8 +86,6 @@ double CameraBackend::bitrateKbps() const
 }
 double CameraBackend::cpuPercent() const
 {
-    QMutexLocker<QMutex> lock(&m_mutex);
-
     for (const auto &item : m_profiles)
     {
         const QVariantMap &profile = item.toMap();
@@ -94,8 +98,6 @@ double CameraBackend::cpuPercent() const
 }
 QString CameraBackend::lastError() const
 {
-    QMutexLocker<QMutex> lock(&m_mutex);
-
     return m_lastError;
 }
 
@@ -115,17 +117,82 @@ bool CameraBackend::applySnapshot(const QByteArray &json)
         return false;
     }
 
+    const bool wasStreaming = streaming();
     QVariantList newProfiles = doc.toVariant().toMap()["profiles"].toList();
     if (newProfiles != m_profiles)
     {
         m_profiles = newProfiles;
         emit profilesChanged();
     }
+    if (wasStreaming != streaming())
+    {
+        emit cameraChanged();
+    }
     return true;
+}
+void CameraBackend::play(const QString &profileName)
+{
+    if (profileName.isEmpty())
+    {
+        m_lastError = "No profile name provided";
+        emit errorOccurred();
+        return;
+    }
+
+    bool found = false;
+    for (const auto &item : m_profiles)
+    {
+        if (item.toMap()["name"].toString() == profileName)
+        {
+            found = true;
+            break;
+        }
+    }
+    if (!found)
+    {
+        m_lastError = "No profile found";
+        emit errorOccurred();
+        return;
+    }
+
+    const bool wasStreaming = streaming();
+    const bool selectionChanged = m_selectedProfile != profileName;
+    m_selectedProfile = profileName;
+    m_lastError.clear();
+    // statusText/resolution/fps/... project the selected profile, so QML must
+    // re-read them even though the catalog itself did not change.
+    if (selectionChanged)
+    {
+        emit profilesChanged();
+    }
+    if (wasStreaming != streaming())
+    {
+        emit cameraChanged();
+    }
+    // The MediaPlayer starts the RTSP session; the server enables the profile
+    // on PLAY. Poll immediately and once more shortly after, so the status bar
+    // leaves "off" soon instead of waiting for the next 5 s timer tick.
+    refresh();
+    QTimer::singleShot(1000, this, &CameraBackend::refresh);
+}
+void CameraBackend::stop()
+{
+    const bool wasStreaming = streaming();
+    const bool hadSelection = !m_selectedProfile.isEmpty();
+    m_selectedProfile.clear();
+    if (hadSelection)
+    {
+        emit profilesChanged();
+    }
+    if (wasStreaming)
+    {
+        emit cameraChanged();
+    }
+    // Stopping the MediaPlayer sends RTSP TEARDOWN; the server closes the valve.
+    refresh();
 }
 void CameraBackend::refresh()
 {
-    QMutexLocker<QMutex> lock(&m_mutex);
 
     const QUrl url(QStringLiteral("http://localhost:") + QString::number(proto::kControlPort) +
                    QString::fromLatin1(proto::kApiProfiles));
@@ -144,75 +211,8 @@ void CameraBackend::refresh()
         reply->deleteLater();
     });
 }
-void CameraBackend::play(const QString &profileName)
-{
-    QMutexLocker<QMutex> lock(&m_mutex);
 
-    if (profileName.isEmpty())
-    {
-        m_lastError = "No profile name provided";
-        emit errorOccurred();
-        return;
-    }
-
-    for (const auto &item : m_profiles)
-    {
-        const QVariantMap &profile = item.toMap();
-        if (profile["name"].toString() == profileName)
-        {
-            m_streaming = true;
-            m_selectedProfile = profileName;
-            const QUrl url(QStringLiteral("http://localhost:") + QString::number(proto::kControlPort) +
-                           QString::fromLatin1(proto::kApiProfiles) + QStringLiteral("/") + profileName +
-                           QString::fromLatin1(proto::kActionOn));
-            QNetworkReply *reply = m_network.post(QNetworkRequest(url), nullptr);
-            connect(reply, &QNetworkReply::finished, this, [this, reply]() {
-                if (reply->error() != QNetworkReply::NoError)
-                {
-                    m_lastError = reply->errorString();
-                    emit errorOccurred();
-                }
-                else
-                {
-                    applySnapshot(reply->readAll());
-                }
-                reply->deleteLater();
-            });
-        }
-    }
-    m_lastError = "No profile found";
-    emit errorOccurred();
-}
-void CameraBackend::stop()
-{
-    QMutexLocker<QMutex> lock(&m_mutex);
-
-    if (m_selectedProfile.isEmpty())
-    {
-        return;
-    }
-
-    m_streaming = false;
-    const QUrl url(QStringLiteral("http://localhost:") + QString::number(proto::kControlPort) +
-                   QString::fromLatin1(proto::kApiProfiles) + QStringLiteral("/") + m_selectedProfile +
-                   QString::fromLatin1(proto::kActionOff));
-    QNetworkReply *reply = m_network.post(QNetworkRequest(url), nullptr);
-    connect(reply, &QNetworkReply::finished, this, [this, reply]() {
-        if (reply->error() != QNetworkReply::NoError)
-        {
-            m_lastError = reply->errorString();
-            emit errorOccurred();
-        }
-        else
-        {
-            applySnapshot(reply->readAll());
-        }
-        reply->deleteLater();
-    });
-}
 QVariantList CameraBackend::profiles() const
 {
-    QMutexLocker<QMutex> lock(&m_mutex);
-
     return m_profiles;
 }

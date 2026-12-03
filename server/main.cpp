@@ -19,12 +19,8 @@ int main(int argc, char *argv[])
     ApiController api(app);
     api.registerRoutes(server);
 
-    std::thread serverThread(&WebServer::start, &server, proto::kControlPort);
+    server.start();
     app.run();
     server.stop();
-    if (serverThread.joinable())
-    {
-        serverThread.join();
-    }
     return 0;
 }

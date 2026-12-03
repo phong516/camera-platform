@@ -34,10 +34,6 @@ const std::vector<ProfileInfo> Application::kDefaultCatalog = {
 
 Application::Application() : m_host(kDefaultCatalog)
 {
-    for (const ProfileInfo &profile : kDefaultCatalog)
-    {
-        setProfileEnabled(profile.name, false);
-    }
 }
 
 Application::~Application()
@@ -101,8 +97,8 @@ bool Application::initialize(int argc, char **argv)
         return false;
     }
 
-    m_rtsp->setViewerDeltaCallback(
-        [&](const std::string &name, std::int32_t viewerDelta) { updateProfileViewers(name, viewerDelta); });
+    m_rtsp->setProfileEventCallback(
+        [this](const std::string &name, RtspProfileServer::ProfileEvent event) { updateProfileEvent(name, event); });
 
     re = m_rtsp->attach(*m_context);
     if (!re.ok)
@@ -116,7 +112,14 @@ bool Application::initialize(int argc, char **argv)
 
 void Application::run()
 {
-    m_host.play();
+    // init() starts PLAYING with every valve open, waits for the commit, then
+    // closes them: idle startup without the preroll stall (NOTES.md).
+    PipelineOutcome re = m_host.init();
+    if (!re.ok)
+    {
+        std::cerr << "Failed to initialize host pipeline\n";
+        std::cerr << re.error;
+    }
     if (m_mainLoop)
     {
         g_main_loop_run(m_mainLoop);
@@ -201,6 +204,11 @@ bool Application::attachPipelineEvents()
     {
         return false;
     }
+    // A branch error is profile data, not a process failure: ProfileHost routes
+    // it here by element ancestry instead of through onPipelineEvent().
+    m_host.setProfileErrorCallback([this](const std::string &profileName, const std::string &message) {
+        onProfileError(profileName, message);
+    });
     if (!m_host
              .attachBusWatch(m_context, [this](PipelineEvent event,
                                                const std::string &message) { onPipelineEvent(event, message); })
@@ -230,17 +238,59 @@ void Application::onPipelineEvent(PipelineEvent event, const std::string &messag
         break;
     }
 }
-void Application::updateProfileViewers(const std::string &name, std::int32_t viewerDelta)
+
+void Application::onProfileError(const std::string &profileName, const std::string &message)
+{
+    {
+        std::lock_guard<std::mutex> lock(m_stateMutex);
+        m_host.setProfileState(profileName, proto::kStateError, message);
+    }
+    std::cerr << "Profile " << profileName << " error: " << message << std::endl;
+}
+
+bool Application::updateProfileEvent(const std::string &name, RtspProfileServer::ProfileEvent event)
 {
     std::lock_guard<std::mutex> lock(m_stateMutex);
-    for (const auto &profile : m_host.profiles())
-    {
-        if (profile.name == name)
+    const auto stateOf = [this](const std::string &profileName) -> std::string {
+        for (const ProfileInfo &profile : m_host.profiles())
         {
-            m_host.setProfileViewers(name, viewerDelta);
-            break;
+            if (profile.name == profileName)
+            {
+                return profile.state;
+            }
         }
+        return {};
+    };
+    switch (event)
+    {
+    case RtspProfileServer::ProfileEvent::MediaConfigured:
+        // The valve must open before the media prepares: the branch appsink has
+        // to produce a buffer or "prepared" never fires. A reconfigure of an
+        // already live shared media must not demote it to ready, and a profile
+        // in error keeps its state (section 3.5: recovery is a separate policy).
+        if (const std::string state = stateOf(name);
+            state == proto::kStateLive || state == proto::kStateError)
+        {
+            return true;
+        }
+        return m_host.setProfileEnabled(name, true).ok;
+    case RtspProfileServer::ProfileEvent::MediaPrepared:
+        return m_host.setProfileState(name, proto::kStateLive).ok;
+    case RtspProfileServer::ProfileEvent::MediaUnprepared:
+        // Section 3.5: teardown must not overwrite error or clear its reason.
+        if (stateOf(name) == proto::kStateError)
+        {
+            return true;
+        }
+        return m_host.setProfileEnabled(name, false).ok;
+    case RtspProfileServer::ProfileEvent::ViewerJoined:
+        // Section 3.6: viewer counts are for display only. The valve follows
+        // the RTSP media lifecycle, so one client can never stop another.
+        return m_host.setProfileViewers(name, +1).ok;
+    case RtspProfileServer::ProfileEvent::ViewerLeft:
+        return m_host.setProfileViewers(name, -1).ok;
     }
+    return false;
 }
 
 gboolean Application::onUnixSignal(gpointer userData)

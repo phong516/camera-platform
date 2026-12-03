@@ -9,8 +9,9 @@
 //
 // Phase 1 (now): reads a local JSON snapshot and reports it. Wire a real
 //   ServerClient (HTTP GET /api/profiles) into refresh() in Phase 4.
-// Phase 4: refresh() polls the control API; play()/stop() call it; StreamPlayer
-//   renders the RTSP URL from the selected profile.
+// Phase 4: refresh() polls the control API; play() selects the profile the
+//   status bar projects; the RTSP player itself triggers server-side enable on
+//   PLAY and disable on TEARDOWN. streaming() is derived from state == live.
 
 #include <QByteArray>
 #include <QNetworkAccessManager>
@@ -19,8 +20,6 @@
 #include <QTimer>
 #include <QVariantList>
 #include <QtQmlIntegration/qqmlintegration.h>
-#include <QMutex>
-#include <qmutex.h>
 
 class CameraBackend : public QObject
 {
@@ -77,6 +76,4 @@ class CameraBackend : public QObject
     QVariantList m_profiles;
     QString m_selectedProfile;
     QString m_lastError;
-    bool m_streaming{false};
-    mutable QMutex m_mutex;
 };
