@@ -36,9 +36,9 @@ Item {
     property var profile: []
     property bool play: false
     property bool isLoading: false
+    readonly property string source: root.profile ? root.profile.url : ""
     MediaPlayer {
         id: player
-        source: root.profile ? root.profile.url : ""
         videoOutput: output
         onErrorOccurred: (error, errorString) => {
             console.error(errorString);
@@ -64,12 +64,17 @@ Item {
         running: root.isLoading
         visible: root.isLoading
     }
+
     onPlayChanged: {
         if (play) {
-            player.play();
+            if (!root.source)
+                return;
             isLoading = true;
+            player.source = root.source
+            player.play();
         } else {
             player.stop();
+            player.source = "";
             isLoading = false;
         }
     }
