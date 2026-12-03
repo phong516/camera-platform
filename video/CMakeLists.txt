@@ -1,7 +1,6 @@
 add_library(video_lib
     CameraVideoSource.cpp
     TestVideoSource.cpp
-    VideoPipeline.cpp
 )
 
 target_include_directories(video_lib PUBLIC

@@ -1,5 +1,5 @@
 #include "server/Application.hpp"
-#include "VideoPipeline.hpp"
+#include "video/PipelineTypes.hpp"
 #include "video/TestVideoSource.hpp"
 #include <glib-unix.h>
 #include <iostream>
@@ -40,8 +40,9 @@ Application::~Application()
 {
     stop();
     // NOTE: do NOT call gst_deinit() here. This destructor body runs before the
-    // member destructors, so ~VideoPipeline() (which unrefs GstElements) would
-    // touch Gst after deinit. main() calls gst_deinit() once this object is gone.
+    // member destructors, so ~RtspProfileServer() / ~ProfileHost() (which unref
+    // GstElements) would touch Gst after deinit. main() calls gst_deinit() once
+    // this object is gone.
 
     // GLib is independent of Gst: safe to release here. These are plain glib
     // objects, not GstObjects, so they survive past gst_deinit just fine.

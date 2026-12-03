@@ -3,12 +3,13 @@
 #include <gst/app/gstappsink.h>
 #include <gst/gst.h>
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "model/Profile.hpp"
-#include "video/VideoPipeline.hpp"
+#include "video/PipelineTypes.hpp"
 #include "video/VideoSource.hpp"
 #include "ProfileBin.hpp"
 
@@ -62,6 +63,10 @@ public:
     /// The caller must synchronize this with other accesses to profile state.
     PipelineOutcome setProfileViewers(const std::string &name, std::int32_t viewerDelta);
 
+    /// Invoked on the GMainContext passed to attachBusWatch(), i.e. the
+    /// caller's main thread.
+    using PipelineEventCallback = std::function<void(PipelineEvent event, const std::string &message)>;
+
     /// PUSH events: installs a bus watch on `context` and reports every
     /// ERROR/WARNING/EOS through `callback` on that context. An ERROR whose
     /// source element sits inside a profile branch is routed to the
@@ -104,8 +109,8 @@ private:
     void cleanup();
     bool m_isLinked {false};
 
-    // Bus watch (mirrors VideoPipeline's): plain-C++ events pushed to the
-    // caller's context, so Application never touches GstMessage/GstBus.
+    // Bus watch: plain-C++ events pushed to the caller's context, so
+    // Application never touches GstMessage/GstBus.
     PipelineEventCallback m_appCallback{nullptr};
     ProfileErrorCallback m_profileErrorCallback{nullptr};
     GSource *m_busSource{nullptr};

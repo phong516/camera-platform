@@ -1,6 +1,6 @@
 #include "ProfileHost.hpp"
 #include "Protocol.hpp"
-#include "VideoPipeline.hpp"
+#include "video/PipelineTypes.hpp"
 #include "glib.h"
 #include "gst/app/gstappsink.h"
 #include "gst/gstbus.h"

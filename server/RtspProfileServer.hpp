@@ -13,7 +13,7 @@
 
 #include "common/Protocol.hpp"
 #include "gst/rtsp-server/rtsp-server-object.h"
-#include "video/VideoPipeline.hpp"
+#include "video/PipelineTypes.hpp"
 
 class ProfileHost;
 

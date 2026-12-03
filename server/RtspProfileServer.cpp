@@ -1,7 +1,7 @@
 #include "RtspProfileServer.hpp"
 #include "Profile.hpp"
 #include "ProfileHost.hpp"
-#include "VideoPipeline.hpp"
+#include "video/PipelineTypes.hpp"
 #include "glib-object.h"
 #include "glib.h"
 #include "gst/app/gstappsink.h"

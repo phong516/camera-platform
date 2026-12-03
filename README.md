@@ -233,7 +233,7 @@ are gone: `app/` became `server/` + `client-qt/`, and `streaming/` + `system/` w
 empty stubs.
 
 Includes are written **repo-root-relative** (`"server/Application.hpp"`,
-`"video/VideoPipeline.hpp"`), so each target puts `${PROJECT_SOURCE_DIR}` on its
+`"video/PipelineTypes.hpp"`), so each target puts `${PROJECT_SOURCE_DIR}` on its
 include path explicitly.
 
 ### Building

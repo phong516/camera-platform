@@ -313,11 +313,10 @@ camera-platform/
 |   |-- CameraControl.hpp       # control-plane seam; implemented by server/Application
 |   `-- HttpMessage.hpp
 |
-|-- video/                      # GStreamer pipeline + sources
+|-- video/                      # GStreamer sources + pipeline value types
 |   |-- CMakeLists.txt          # static lib `video_lib`
-|   |-- VideoPipeline.{hpp,cpp} # single-sink pipeline; Phase 2 adds ProfileHost
+|   |-- PipelineTypes.hpp       # PipelineOutcome / VideoCaps / PipelineEvent
 |   |-- VideoSource.hpp
-|   |-- VideoSink.hpp           # sink seam: AutoVideoSink (prod); fakesink (tests)
 |   |-- TestVideoSource.{hpp,cpp}
 |   `-- CameraVideoSource.{hpp,cpp}
 |
@@ -352,9 +351,8 @@ camera-platform/
 `-- tests/                      # no framework; see TestSupport.hpp
     |-- CMakeLists.txt
     |-- TestSupport.hpp
-    |-- video/test_videopipeline.cpp
-    |-- video/FakeSink.hpp      # VideoSink test adapter (fakesink)
-    `-- web/test_http.cpp
+    |-- server/
+    `-- web/
 ```
 
 Verified after the restructure (`cmake -S . -B build && cmake --build build -j8`):
@@ -399,7 +397,7 @@ Moves from the current tree:
 | `streaming/CloudStreamer.{hpp,cpp}` | `server/CloudStreamer.hpp`, empty `.cpp` dropped | **done** |
 | `system/NetworkManager.*` | *(deferred)* | **deleted** (empty stub; Phase 9) |
 | `streaming/`, `system/` directories | gone | **done** |
-| `video/VideoPipeline.*` | reused now; `server/ProfileHost.*` supersedes it in Phase 2 | pending Phase 2 |
+| `video/VideoPipeline.*` | removed; `server/ProfileHost.*` is the server pipeline | **done** |
 | `video/VideoSource.*`, `web/`, `model/` | unchanged, now real CMake targets | **done** |
 
 Things that changed shape during the restructure, worth knowing:
@@ -416,7 +414,7 @@ Things that changed shape during the restructure, worth knowing:
   page cannot drift apart. It has no GStreamer and no Qt, which is what keeps the
   server headless.
 - **Repo-root-relative includes are the convention** (`"server/Application.hpp"`,
-  `"video/VideoPipeline.hpp"`). Targets therefore put `${PROJECT_SOURCE_DIR}` on
+  `"video/PipelineTypes.hpp"`). Targets therefore put `${PROJECT_SOURCE_DIR}` on
   their include path explicitly; there is no top-level `include_directories()`
   making it implicit.
 

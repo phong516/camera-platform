@@ -1,7 +1,4 @@
 # Unit tests. No external framework: see TestSupport.hpp.
-#
-# test_http and test_videopipeline only need headers plus the existing
-# video_lib, so they build today.
 
 function(add_camera_test target test_name source library)
     add_executable(${target} ${source})
@@ -12,7 +9,6 @@ endfunction()
 
 add_camera_test(test_http web.http web/test_http.cpp web_lib)
 add_camera_test(test_webserver web.webserver web/test_webserver.cpp web_lib)
-add_camera_test(test_videopipeline video.videopipeline video/test_videopipeline.cpp video_lib)
 add_camera_test(test_profilehost server.profilehost server/test_profilehost.cpp camera_server_lib)
 add_camera_test(test_rtspprofileserver server.rtspprofileserver server/test_rtspprofileserver.cpp camera_server_lib)
 add_camera_test(test_profilebin server.profilebin server/test_profilebin.cpp camera_server_lib)

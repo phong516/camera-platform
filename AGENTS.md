@@ -72,7 +72,7 @@ ctest --test-dir build --output-on-failure
 | `common/` | Header-only contract: ports, API paths, mount names, state names (`Protocol.hpp`). No GStreamer, no Qt. |
 | `model/` | Header-only value types: `ProfileInfo`, `CameraState`, `SystemStatus`, `JsonUtil.hpp` (`jsonEscape`). No GStreamer, no Qt. `toJson()` functions are inline. |
 | `web/` | Control plane: HTTP parsing, `WebServer`, `ApiController`, and the `CameraControl` seam. POSIX sockets, no external HTTP library. |
-| `video/` | GStreamer capture pipeline and source/sink seams (`VideoSource`, `VideoSink`). |
+| `video/` | GStreamer sources and pipeline value types (`VideoSource`, `PipelineTypes.hpp`). |
 | `server/` | Headless streaming server: `Application` (lifecycle), `ProfileHost` (tee + profile bins), `ProfileBin` (one encoded branch), `RtspProfileServer` (RTSP bridge). Never links Qt. |
 | `client-qt/` | Qt/QML client. Talks HTTP for control and RTSP for video. Never links GStreamer. |
 | `tools/` | Placeholder INTERFACE target for a future CLI. |
@@ -204,11 +204,12 @@ If you add it, call it only after the `Application` object is fully destroyed.
 
 ## Testing
 
-- Six registered tests: `web.http`, `video.videopipeline`, `server.profilehost`,
-  `server.rtspprofileserver`, `server.profilebin`, `server.application`.
-- Tests link the real libraries and use `gst_init()`. The video test uses
-  `tests/video/FakeSink.hpp` (`fakesink`) so it runs headless; no display is
-  needed for the server/tests.
+- Registered tests: `web.http`, `web.webserver`, `server.profilehost`,
+  `server.rtspprofileserver`, `server.profilebin`, `server.application`,
+  `web.apicontroller`, and `client.camerabackend` when Qt is enabled.
+- Tests link the real libraries and use `gst_init()`. The profile tests use
+  `TestVideoSource` and the branch `appsink`, so they run headless; no display
+  is needed for the server/tests.
 - `test_rtspprofileserver` uses port `0` to avoid collisions.
 - Test names are registered via `add_camera_test(target, name, source, library)`
   in `tests/CMakeLists.txt`. Add new tests through that helper.
@@ -251,5 +252,3 @@ cases:
 - `client-qt/main.cpp` currently comments out `CameraBackend` instantiation and
   the `backend` context property; `CameraBackend.cpp` is a stub even though the
   header defines the full QML contract and the QML files bind to `backend`.
-- `video/VideoPipeline` is still tested and buildable but is no longer the
-  server path; `ProfileHost` replaced it.

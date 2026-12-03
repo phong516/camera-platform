@@ -10,7 +10,7 @@
 
 #include "model/Profile.hpp"
 #include "model/SystemStatus.hpp"
-#include "video/VideoPipeline.hpp" // PipelineEvent / PipelineEventCallback / PipelineOutcome
+#include "video/PipelineTypes.hpp" // PipelineEvent / PipelineOutcome
 #include "web/CameraControl.hpp"
 
 #include "ProfileHost.hpp"
@@ -19,8 +19,8 @@
 /// Top-level coordinator: owns the capture pipeline and the control-plane
 /// state, and is the only place that knows how they fit together.
 ///
-/// Phase 1: preview pipeline (TestVideoSource -> AutoVideoSink) with the
-///   profile catalog served AS DATA - superseded.
+/// Phase 1 (superseded): preview pipeline with the profile catalog served
+///   AS DATA.
 /// Phase 2 (now): the pipeline adapter is ProfileHost (tee + one valve-gated
 ///   branch per profile); setProfileEnabled() flips the live valve, profiles()
 ///   reports the off/ready/live state maintained by the host; RtspProfileServer

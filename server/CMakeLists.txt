@@ -1,8 +1,7 @@
 # Headless streaming server. Links GStreamer, never Qt.
 #
-# Phase 1: runs the existing single-sink VideoPipeline to autovideosink so the
-# target exists and builds. Phase 2 replaces it with ProfileHost (one pipeline,
-# tee + one valve-gated branch per profile) and RtspProfileServer.
+# The server path is ProfileHost (one pipeline, tee + one valve-gated branch
+# per profile) plus RtspProfileServer for the media plane.
 
 set(CAMERA_SERVER_SOURCES
     main.cpp
@@ -20,7 +19,7 @@ add_library(camera_server_lib STATIC
 )
 
 # Repo-root-relative includes are the project convention (e.g.
-# "server/Application.hpp", "video/VideoPipeline.hpp"), so every target that
+# "server/Application.hpp", "video/PipelineTypes.hpp"), so every target that
 # includes across directories needs the root on its path.
 
 target_include_directories(camera_server_lib PUBLIC

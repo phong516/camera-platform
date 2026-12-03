@@ -7,7 +7,7 @@ the Qt6 backend exists. Use it as the spec for `client-qt/qml/Main.qml`,
 
 Source of truth for the C++ side: `client-qt/qml/CameraBackend.hpp`
 (`CameraBackend`). It talks to the server over HTTP, not to `Application`, so the
-client never links the server and QML never touches `VideoPipeline` or GStreamer
+client never links the server and QML never touches GStreamer
 (see docs/ARCHITECTURE-SERVER-CLIENT.md).
 
 ## Window layout
