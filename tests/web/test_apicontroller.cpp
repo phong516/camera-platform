@@ -8,25 +8,27 @@
 #include "tests/TestSupport.hpp"
 #include "web/ApiController.hpp"
 
-/// Phase 3 test: the section 6 control-plane surface in common/Protocol.hpp,
-/// served by ApiController over the CameraControl seam.
+/// ApiController test: the section 6 read-only control plane in
+/// common/Protocol.hpp, served by ApiController over the CameraControl seam.
+///
+/// Profile lifecycle is viewer-driven: the server owns the valve from the RTSP
+/// media lifecycle, so the HTTP surface is read-only. The legacy POST on/off
+/// routes were removed; this test guards that they stay gone and that no
+/// request can reach CameraControl::setProfileEnabled().
 ///
 /// Two layers are tested:
-///   1. the handler methods directly, with hand-built HttpRequests (the test
-///      surface promised by web/ApiController.hpp);
-///   2. registerRoutes() through WebServer::dispatch(), proving the exact
-///      "METHOD /path" keys and the router's 404/405 behaviour.
+///   1. the GET handlers directly, with hand-built HttpRequests;
+///   2. registerRoutes() through WebServer::dispatch(): exact route keys,
+///      404 for unknown/retired paths, 405 for a known path with a wrong method.
 ///
-/// NOT LINKABLE YET: web/ApiController.cpp is still empty. Its block in
-/// tests/CMakeLists.txt is enabled, so this test turns green as the
-/// implementation lands.
+/// A red CHECK means the implementation does not match this contract yet:
+/// fix ApiController.cpp, not these expectations.
 
 namespace
 {
 /// Fake adapter on the CameraControl seam - the same seam Application
-/// implements and the tests sit on. Mirrors Application's Phase 1 contract:
-/// a two-profile catalog where setProfileEnabled() only records desired state,
-/// and one profile is deliberately state==error to prove "errors are data".
+/// implements and the tests sit on. Mirrors Application's catalog: one
+/// profile is deliberately state==error to prove "errors are data".
 class FakeControl : public CameraControl
 {
 public:
@@ -47,9 +49,7 @@ public:
         hd.fps = 30;
         hd.bitrateKbps = 4000;
         hd.url = proto::rtspUrlFor(proto::kRtspPort, "hd");
-        hd.state = m_enabled.count("hd") && m_enabled.at("hd")
-                       ? proto::kStateReady
-                       : proto::kStateOff;
+        hd.state = proto::kStateOff;
 
         ProfileInfo low;
         low.name = "low";
@@ -64,21 +64,41 @@ public:
         return {hd, low};
     }
 
-    bool setProfileEnabled(const std::string &name, bool enabled) override
+    /// The read-only API must never call this. Counting makes a stray on/off
+    /// route visible even when the requested action is a no-op.
+    bool setProfileEnabled(const std::string &, bool) override
     {
-        if (name != "hd" && name != "low")
-            return false;
-        m_enabled[name] = enabled; // idempotent; unchanged value still true
-        return true;
+        ++m_setCalls;
+        return false;
     }
 
-    bool enabled(const std::string &name) const
+    int setCalls() const
     {
-        return m_enabled.count(name) != 0 && m_enabled.at(name);
+        return m_setCalls;
     }
 
 private:
-    std::map<std::string, bool> m_enabled;
+    int m_setCalls{0};
+};
+
+/// Empty catalog: GET /api/profiles must still be valid JSON.
+class EmptyControl : public CameraControl
+{
+public:
+    SystemStatus systemStatus() const override
+    {
+        return SystemStatus{};
+    }
+
+    std::vector<ProfileInfo> profiles() const override
+    {
+        return {};
+    }
+
+    bool setProfileEnabled(const std::string &, bool) override
+    {
+        return false;
+    }
 };
 
 HttpRequest request(const std::string &method, const std::string &path)
@@ -133,44 +153,11 @@ int main()
     CHECK_EQ(ghost.status, 404);
     CHECK(ghost.body.find("\"error\"") != std::string::npos);
 
-    // Path parsing is internal: missing and over-long names are not catalog hits.
-    CHECK_EQ(api.getProfile(request("GET", "/api/profiles/")).status, 404);
-    CHECK_EQ(api.getProfile(request("GET", "/api/profiles/hd/extra")).status, 404);
+    // Malformed shapes are not handler inputs in a real request: the router
+    // only calls getProfile() for an exact registered key. They are tested
+    // through dispatch() below.
 
-    // --- on/off: idempotent, state AFTER the change, unknown rejected --------
-    const HttpResponse onFirst =
-        api.onProfile(request("POST", proto::profileActionPath("hd", proto::kActionOn)));
-    CHECK_EQ(onFirst.status, 200);
-    CHECK(control.enabled("hd"));
-    CHECK_EQ(onFirst.body, toJson(control.profiles()[0]));
-    CHECK(onFirst.body.find("\"state\":\"ready\"") != std::string::npos);
-
-    const HttpResponse onAgain =
-        api.onProfile(request("POST", proto::profileActionPath("hd", proto::kActionOn)));
-    CHECK_EQ(onAgain.status, 200); // idempotent: same answer, no change
-    CHECK_EQ(onAgain.body, onFirst.body);
-    CHECK(control.enabled("hd"));
-
-    const HttpResponse off =
-        api.offProfile(request("POST", proto::profileActionPath("hd", proto::kActionOff)));
-    CHECK_EQ(off.status, 200);
-    CHECK(!control.enabled("hd"));
-    CHECK_EQ(off.body, toJson(control.profiles()[0]));
-    CHECK(off.body.find("\"state\":\"off\"") != std::string::npos);
-
-    const HttpResponse offAgain =
-        api.offProfile(request("POST", proto::profileActionPath("hd", proto::kActionOff)));
-    CHECK_EQ(offAgain.status, 200); // idempotent
-    CHECK_EQ(offAgain.body, off.body);
-
-    CHECK_EQ(api.onProfile(request("POST", proto::profileActionPath("ghost", proto::kActionOn))).status,
-             404);
-    CHECK(!control.enabled("ghost"));
-    CHECK_EQ(api.offProfile(request("POST", proto::profileActionPath("ghost", proto::kActionOff))).status,
-             404);
-    CHECK(!control.enabled("ghost"));
-
-    // --- registerRoutes() wires the exact section 6 keys --------------------
+    // --- registerRoutes() wires only the read-only section 6 keys -----------
     // Same server instance, no socket: dispatch() is the observable interface
     // of "what got registered".
     WebServer server;
@@ -187,32 +174,49 @@ int main()
 
     // Unknown names were never registered: the router answers 404.
     CHECK_EQ(server.dispatch(request("GET", "/api/profiles/ghost")).status, 404);
-    CHECK_EQ(server.dispatch(request("POST", proto::profileActionPath("ghost", proto::kActionOn))).status,
-             404);
+
+    // Exact route keys only: trailing slash, extra segment, and a prefix
+    // somewhere else are unknown paths, so the router answers 404 without
+    // calling a handler (matches what a browser sees).
+    CHECK_EQ(server.dispatch(request("GET", "/api/profiles/")).status, 404);
+    CHECK_EQ(server.dispatch(request("GET", "/api/profiles/hd/")).status, 404);
+    CHECK_EQ(server.dispatch(request("GET", "/api/profiles/hd/extra")).status, 404);
+    CHECK_EQ(server.dispatch(request("GET", "/x/api/profiles/hd")).status, 404);
 
     // Registered path, wrong method: the router answers 405, not the handler.
     CHECK_EQ(server.dispatch(request("POST", proto::kApiHealth)).status, 405);
-    CHECK_EQ(server.dispatch(request("GET", proto::profileActionPath("hd", proto::kActionOn))).status,
-             405);
+    CHECK_EQ(server.dispatch(request("POST", proto::kApiStatus)).status, 405);
+    CHECK_EQ(server.dispatch(request("POST", proto::kApiProfiles)).status, 405);
 
-    // Actions are registered per catalog name and reach CameraControl.
-    const HttpResponse routedOn =
-        server.dispatch(request("POST", proto::profileActionPath("hd", proto::kActionOn)));
-    CHECK_EQ(routedOn.status, 200);
-    CHECK(control.enabled("hd"));
-    CHECK_EQ(routedOn.body, toJson(control.profiles()[0]));
+    // on/off are retired: no action path is registered, so both methods see an
+    // unknown path -> 404, for known and unknown profile names alike.
+    for (const char *name : {"hd", "low", "ghost"})
+    {
+        CHECK_EQ(server.dispatch(request("GET", proto::profileActionPath(name, proto::kActionOn))).status,
+                 404);
+        CHECK_EQ(server.dispatch(request("GET", proto::profileActionPath(name, proto::kActionOff))).status,
+                 404);
+        CHECK_EQ(server.dispatch(request("POST", proto::profileActionPath(name, proto::kActionOn))).status,
+                 404);
+        CHECK_EQ(server.dispatch(request("POST", proto::profileActionPath(name, proto::kActionOff))).status,
+                 404);
+    }
 
-    // A profile in error still accepts the action; the error travels as data.
-    const HttpResponse lowOn =
-        server.dispatch(request("POST", proto::profileActionPath("low", proto::kActionOn)));
-    CHECK_EQ(lowOn.status, 200);
-    CHECK(control.enabled("low"));
-    CHECK(lowOn.body.find("\"state\":\"error\"") != std::string::npos);
+    // The strongest guard: nothing above reached the control seam.
+    CHECK_EQ(control.setCalls(), 0);
 
-    const HttpResponse routedOff =
-        server.dispatch(request("POST", proto::profileActionPath("hd", proto::kActionOff)));
-    CHECK_EQ(routedOff.status, 200);
-    CHECK(!control.enabled("hd"));
+    // --- empty catalog still produces valid JSON -----------------------------
+    EmptyControl empty;
+    ApiController emptyApi(empty);
+    const HttpResponse emptyProfiles = emptyApi.getProfiles(request("GET", proto::kApiProfiles));
+    CHECK_EQ(emptyProfiles.status, 200);
+    CHECK_EQ(emptyProfiles.body, std::string("{\"profiles\":[]}"));
+
+    WebServer emptyServer;
+    emptyApi.registerRoutes(emptyServer);
+    CHECK_EQ(emptyServer.dispatch(request("GET", proto::kApiProfiles)).body,
+             std::string("{\"profiles\":[]}"));
+    CHECK_EQ(emptyServer.dispatch(request("GET", "/api/profiles/hd")).status, 404);
 
     TEST_RETURN();
 }

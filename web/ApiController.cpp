@@ -84,7 +84,11 @@ HttpResponse ApiController::getProfiles(const HttpRequest &request)
     {
         resp.body.append(toJson(profile) + ',');
     }
-    resp.body.pop_back();
+    // remove the trailing comma (last ',')
+    if (!m_control.profiles().empty())
+    {
+        resp.body.pop_back();
+    }
     resp.body.append("]}");
     return resp;
 }
