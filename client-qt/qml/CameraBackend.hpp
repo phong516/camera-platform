@@ -1,24 +1,26 @@
 #pragma once
 
-// Qt -> QML bridge for the client (README Phase 5).
+// Qt -> QML bridge for the client.
 //
 // QML cannot see plain C++ classes, so this is a thin adapter that exposes only
 // what the QML files bind to. It deliberately does NOT include server/Application:
 // the client talks to the server over HTTP for control and RTSP for video, so it
 // never links the server and never links GStreamer.
 //
-// Phase 1 (now): reads a local JSON snapshot and reports it. Wire a real
-//   ServerClient (HTTP GET /api/profiles) into refresh() in Phase 4.
-// Phase 4: refresh() polls the control API; play() selects the profile the
-//   status bar projects; the RTSP player itself triggers server-side enable on
-//   PLAY and disable on TEARDOWN. streaming() is derived from state == live.
+// refresh() polls the control API (GET /api/profiles); play() selects the
+// profile the status bar projects; the RTSP player itself triggers server-side
+// enable on media-configure and disable on unprepared. streaming() is derived
+// from state == live.
 
 #include <QByteArray>
 #include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QObject>
+#include <QPointer>
 #include <QString>
 #include <QTimer>
 #include <QVariantList>
+#include <QVariantMap>
 #include <QtQmlIntegration/qqmlintegration.h>
 
 class CameraBackend : public QObject
@@ -55,11 +57,11 @@ class CameraBackend : public QObject
 
     /// Applies a JSON snapshot of the control API's /api/profiles response.
     /// Returns false and records lastError() when the payload is unusable.
-    /// Serve as the single entry point for both the Phase 4 HTTP client and tests.
+    /// Serves as the single entry point for both HTTP polling and tests.
     bool applySnapshot(const QByteArray &json);
 
-    /// Called by a ~500 ms QTimer; re-reads the backend and emits the signals
-    /// whose values actually changed. Push-only - QML never polls.
+    /// Polls /api/profiles on a 5 s QTimer (and on play()/stop()); emits the
+    /// signals whose values actually changed. Push-only - QML never polls.
     void refresh();
 
     Q_INVOKABLE void play(const QString &profileName = QString());
@@ -71,7 +73,10 @@ class CameraBackend : public QObject
     void errorOccurred();
 
   private:
+    QVariantMap selectedProfileMap() const;
+
     QNetworkAccessManager m_network;
+    QPointer<QNetworkReply> m_activeReply;
     QTimer m_timer;
     QVariantList m_profiles;
     QString m_selectedProfile;

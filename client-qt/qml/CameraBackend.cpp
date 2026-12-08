@@ -1,11 +1,12 @@
 #include "CameraBackend.hpp"
-#include "Protocol.hpp"
+#include "common/Protocol.hpp"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QNetworkReply>
-#include <qcontainerfwd.h>
-#include <qjsondocument.h>
-#include <qlogging.h>
-#include <qnetworkrequest.h>
-#include <qurl.h>
+#include <QNetworkRequest>
+#include <QUrl>
 
 CameraBackend::CameraBackend(QObject *parent) : QObject(parent)
 {
@@ -17,85 +18,68 @@ CameraBackend::CameraBackend(QObject *parent) : QObject(parent)
 
 CameraBackend::~CameraBackend()
 {
-}
-QString CameraBackend::statusText() const
-{
-    for (const auto &item : m_profiles)
+    if (m_activeReply)
     {
-        const QVariantMap &profile = item.toMap();
-        if (profile["name"].toString() == m_selectedProfile)
-        {
-            return profile["state"].toString();
-        }
+        m_activeReply->abort();
     }
-    return proto::kStateOff;
 }
-QString CameraBackend::resolution() const
-{
-    for (const auto &item : m_profiles)
-    {
-        const QVariantMap &profile = item.toMap();
-        if (profile["name"].toString() == m_selectedProfile)
-        {
-            return profile["width"].toString() + QString::fromLatin1("x") + profile["height"].toString();
-        }
-    }
-    return QStringLiteral("0x0");
-}
-int CameraBackend::fps() const
-{
-    for (const auto &item : m_profiles)
-    {
-        const QVariantMap &profile = item.toMap();
-        if (profile["name"].toString() == m_selectedProfile)
-        {
-            return profile["fps"].toInt();
-        }
-    }
-    return 0;
-}
-bool CameraBackend::streaming() const
+
+QVariantMap CameraBackend::selectedProfileMap() const
 {
     if (m_selectedProfile.isEmpty())
     {
-        return false;
+        return {};
     }
     for (const auto &item : m_profiles)
     {
-        const QVariantMap &profile = item.toMap();
-        if (profile["name"].toString() == m_selectedProfile)
+        const QVariantMap profile = item.toMap();
+        if (profile.value(QStringLiteral("name")).toString() == m_selectedProfile)
         {
-            // The server publishes live only while RTSP media is prepared.
-            return profile["state"].toString() == QString::fromLatin1(proto::kStateLive);
+            return profile;
         }
     }
-    return false;
+    return {};
+}
+
+QString CameraBackend::statusText() const
+{
+    const QVariantMap profile = selectedProfileMap();
+    return profile.isEmpty() ? QString::fromLatin1(proto::kStateOff)
+                             : profile.value(QStringLiteral("state")).toString();
+}
+
+QString CameraBackend::resolution() const
+{
+    const QVariantMap profile = selectedProfileMap();
+    if (profile.isEmpty())
+    {
+        return QStringLiteral("0x0");
+    }
+    return profile.value(QStringLiteral("width")).toString() + QLatin1Char('x') +
+           profile.value(QStringLiteral("height")).toString();
+}
+
+int CameraBackend::fps() const
+{
+    return selectedProfileMap().value(QStringLiteral("fps")).toInt();
+}
+
+bool CameraBackend::streaming() const
+{
+    // The server publishes live only while RTSP media is prepared.
+    return selectedProfileMap().value(QStringLiteral("state")).toString() == QString::fromLatin1(proto::kStateLive);
 }
 
 double CameraBackend::bitrateKbps() const
 {
-    for (const auto &item : m_profiles)
-    {
-        const QVariantMap &profile = item.toMap();
-        if (profile["name"].toString() == m_selectedProfile)
-        {
-            return profile["bitrateKbps"].toDouble();
-        }
-    }
-    return 0.0;
+    return selectedProfileMap().value(QStringLiteral("bitrateKbps")).toDouble();
 }
+
 double CameraBackend::cpuPercent() const
 {
-    for (const auto &item : m_profiles)
-    {
-        const QVariantMap &profile = item.toMap();
-        if (profile["name"].toString() == m_selectedProfile)
-        {
-            return profile["cpuPercent"].toDouble();
-        }
-    }
-    return 0.0;
+    return selectedProfileMap().value(QStringLiteral("cpuPercent")).toDouble();
 }
+
 QString CameraBackend::lastError() const
 {
     return m_lastError;
@@ -103,30 +87,35 @@ QString CameraBackend::lastError() const
 
 bool CameraBackend::applySnapshot(const QByteArray &json)
 {
-    QJsonDocument doc = QJsonDocument::fromJson(json);
+    const QJsonDocument doc = QJsonDocument::fromJson(json);
     if (doc.isNull() || !doc.isObject())
     {
-        m_lastError = "Failed to parse json";
+        m_lastError = QStringLiteral("Failed to parse json");
         emit errorOccurred();
         return false;
     }
-    if (!doc.toVariant().toMap().contains("profiles"))
+
+    const QJsonObject root = doc.object();
+    if (!root.contains(QStringLiteral("profiles")))
     {
-        m_lastError = "Json does not have key profiles";
+        m_lastError = QStringLiteral("Json does not have key profiles");
+        emit errorOccurred();
+        return false;
+    }
+
+    const QJsonValue profilesValue = root.value(QStringLiteral("profiles"));
+    if (!profilesValue.isArray())
+    {
+        m_lastError = QStringLiteral("Json profiles is not a list");
         emit errorOccurred();
         return false;
     }
 
     const bool wasStreaming = streaming();
+    const bool hadError = !m_lastError.isEmpty();
+    m_lastError.clear();
 
-    if (doc.toVariant().toMap()["profiles"].typeId() != QMetaType::QVariantList)
-    {
-        m_lastError = "Json profiles is not a list";
-        emit errorOccurred();
-        return false;
-    }
-
-    QVariantList newProfiles = doc.toVariant().toMap()["profiles"].toList();
+    const QVariantList newProfiles = profilesValue.toArray().toVariantList();
     if (newProfiles != m_profiles)
     {
         m_profiles = newProfiles;
@@ -136,13 +125,18 @@ bool CameraBackend::applySnapshot(const QByteArray &json)
     {
         emit cameraChanged();
     }
+    if (hadError)
+    {
+        emit errorOccurred();
+    }
     return true;
 }
+
 void CameraBackend::play(const QString &profileName)
 {
     if (profileName.isEmpty())
     {
-        m_lastError = "No profile name provided";
+        m_lastError = QStringLiteral("No profile name provided");
         emit errorOccurred();
         return;
     }
@@ -150,7 +144,7 @@ void CameraBackend::play(const QString &profileName)
     bool found = false;
     for (const auto &item : m_profiles)
     {
-        if (item.toMap()["name"].toString() == profileName)
+        if (item.toMap().value(QStringLiteral("name")).toString() == profileName)
         {
             found = true;
             break;
@@ -158,15 +152,20 @@ void CameraBackend::play(const QString &profileName)
     }
     if (!found)
     {
-        m_lastError = "No profile found";
+        m_lastError = QStringLiteral("No profile found");
         emit errorOccurred();
         return;
     }
 
     const bool wasStreaming = streaming();
     const bool selectionChanged = m_selectedProfile != profileName;
+    const bool hadError = !m_lastError.isEmpty();
     m_selectedProfile = profileName;
     m_lastError.clear();
+    if (hadError)
+    {
+        emit errorOccurred();
+    }
     // statusText/resolution/fps/... project the selected profile, so QML must
     // re-read them even though the catalog itself did not change.
     if (selectionChanged)
@@ -183,6 +182,7 @@ void CameraBackend::play(const QString &profileName)
     refresh();
     QTimer::singleShot(1000, this, &CameraBackend::refresh);
 }
+
 void CameraBackend::stop()
 {
     const bool wasStreaming = streaming();
@@ -199,14 +199,32 @@ void CameraBackend::stop()
     // Stopping the MediaPlayer sends RTSP TEARDOWN; the server closes the valve.
     refresh();
 }
+
 void CameraBackend::refresh()
 {
+    if (m_activeReply)
+    {
+        QNetworkReply *previous = m_activeReply;
+        m_activeReply = nullptr;
+        previous->abort();
+    }
 
     const QUrl url(QStringLiteral("http://localhost:") + QString::number(proto::kControlPort) +
                    QString::fromLatin1(proto::kApiProfiles));
-    QNetworkReply *reply = m_network.get(QNetworkRequest(url));
+    QNetworkRequest request(url);
+    request.setTransferTimeout(4000);
+
+    QNetworkReply *reply = m_network.get(request);
+    m_activeReply = reply;
 
     connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+        if (reply != m_activeReply)
+        {
+            reply->deleteLater();
+            return;
+        }
+        m_activeReply = nullptr;
+
         if (reply->error() != QNetworkReply::NoError)
         {
             m_lastError = reply->errorString();

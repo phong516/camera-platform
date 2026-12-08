@@ -8,10 +8,19 @@ Rectangle {
     border.color: "lightgray"
     implicitHeight: content.implicitHeight
     property var profiles: []
-    property string resolution: ""
-    property int fps: 0
-    readonly property var selectedProfile: profiles.find(profile => profile.name == profilesList.currentText)
+    property var profileNames: []
+    property string selectedProfileName: ""
+    readonly property var selectedProfile: profiles.find(profile => profile.name === profilesList.currentText)
     property bool play: false
+
+    onProfilesChanged: {
+        const names = root.profiles.map(profile => profile.name);
+        if (names.length !== root.profileNames.length ||
+                names.some((name, index) => name !== root.profileNames[index])) {
+            root.profileNames = names;
+        }
+    }
+
     ColumnLayout {
         id: content
         anchors.fill: parent
@@ -26,8 +35,15 @@ Rectangle {
             }
             ComboBox {
                 id: profilesList
-                model: root.profiles.map(profile => profile.name)
-                currentIndex: 0
+                model: root.profileNames
+                onActivated: index => {
+                    root.selectedProfileName = textAt(index);
+                }
+                onModelChanged: {
+                    const idx = root.profileNames.indexOf(root.selectedProfileName);
+                    currentIndex = idx >= 0 ? idx : (root.profileNames.length > 0 ? 0 : -1);
+                    root.selectedProfileName = currentIndex >= 0 ? root.profileNames[currentIndex] : "";
+                }
             }
             Label {
                 text: "Resolution"

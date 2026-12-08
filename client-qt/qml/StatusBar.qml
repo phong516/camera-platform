@@ -28,7 +28,7 @@ Rectangle {
         }
         Label {
             id: action
-            text: root.streaming ? root.statusText : "off"
+            text: root.statusText
             color: "white"
         }
         Label {
@@ -54,10 +54,5 @@ Rectangle {
         Item {
             Layout.fillWidth: true
         }
-        // Button {
-        //     id: setting
-        //     text: "Settings"
-        //     Layout.rightMargin: 5
-        // }
     }
 }
