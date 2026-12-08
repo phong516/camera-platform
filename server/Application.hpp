@@ -38,7 +38,7 @@
 ///     m_context, attachBusWatch() on m_context. No WebServer/ApiController
 ///     yet (Phase 3).
 ///   - run(): host().init(), g_main_loop_run(m_mainLoop) until requestStop(),
-///     then stop(). gst_deinit() belongs to main.cpp, after ~Application.
+///     then stop(). GStreamer cleanup is left to process exit.
 ///   - stop(): m_rtsp->detach() first (it references borrowed appsinks and
 ///     the context), then host stop, GSource cleanup, main loop unref;
 ///     idempotent.

@@ -200,7 +200,7 @@ camera-platform/
 │   └── CameraVideoSource.{hpp,cpp}
 │
 ├── server/                     # -> camera-server   (headless, never links Qt)
-│   ├── main.cpp                # gst_init / run / gst_deinit
+│   ├── main.cpp                # entry point: initialize / run / stop
 │   ├── Application.{hpp,cpp}   # pipeline + GMainLoop + signal sources
 │   └── CloudStreamer.hpp       # interface only, Phase 8
 │

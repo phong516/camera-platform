@@ -39,15 +39,13 @@ Application::Application() : m_host(kDefaultCatalog)
 Application::~Application()
 {
     stop();
-    // NOTE: do NOT call gst_deinit() here. This destructor body runs before the
-    // member destructors, so ~RtspProfileServer() / ~ProfileHost() (which unref
-    // GstElements) would touch Gst after deinit. main() calls gst_deinit() once
-    // this object is gone.
+    // Do not call gst_deinit() here: the member destructors below still unref
+    // GstElements. GStreamer state is released at process exit.
 
     // GLib is independent of Gst: safe to release here. These are plain glib
-    // objects, not GstObjects, so they survive past gst_deinit just fine.
-    // Signal sources attached to m_context are NOT freed by unref'ing the
-    // context: destroy them explicitly, then drop our creation ref.
+    // objects, not GstObjects. Signal sources attached to m_context are NOT
+    // freed by unref'ing the context: destroy them explicitly, then drop our
+    // creation ref.
     for (GSource **source : {&m_sigintSource, &m_sigtermSource})
     {
         if (*source)
@@ -120,6 +118,8 @@ void Application::run()
     {
         std::cerr << "Failed to initialize host pipeline\n";
         std::cerr << re.error;
+        stop();
+        return;
     }
     if (m_mainLoop)
     {
@@ -130,6 +130,12 @@ void Application::run()
 
 void Application::stop()
 {
+    // Detach first: the RTSP server references borrowed appsinks and this
+    // application's GMainContext, both of which die with the host.
+    if (m_rtsp)
+    {
+        m_rtsp->detach();
+    }
     m_host.stop();
     if (m_mainLoop)
     {

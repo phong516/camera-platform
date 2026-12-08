@@ -52,9 +52,28 @@ PipelineOutcome ProfileHost::setupPipeline()
         return PipelineOutcome::failure("Failed to create GStreamer elements");
     }
 
-    GstCaps *defaultCaps = VideoCaps().toGstCaps();
-    g_object_set(m_sourceCaps, "caps", defaultCaps, NULL);
-    gst_caps_unref(defaultCaps);
+    // Capture at the largest catalog resolution so every branch downscales
+    // instead of upscaling its smaller profile.
+    gint maxWidth = 0;
+    gint maxHeight = 0;
+    gint maxFps = 0;
+    for (const auto &profileBin : m_profileBins)
+    {
+        const ProfileInfo &profile = profileBin->profile();
+        maxWidth = std::max(maxWidth, static_cast<gint>(profile.width));
+        maxHeight = std::max(maxHeight, static_cast<gint>(profile.height));
+        maxFps = std::max(maxFps, static_cast<gint>(profile.fps));
+    }
+    VideoCaps sourceCaps{};
+    if (maxWidth > 0 && maxHeight > 0 && maxFps > 0)
+    {
+        sourceCaps.width = maxWidth;
+        sourceCaps.height = maxHeight;
+        sourceCaps.fps_num = maxFps;
+    }
+    GstCaps *caps = sourceCaps.toGstCaps();
+    g_object_set(m_sourceCaps, "caps", caps, NULL);
+    gst_caps_unref(caps);
 
     gst_bin_add_many(GST_BIN(m_pipeline), m_source, m_videoConvert, m_sourceCaps, m_tee, NULL);
     if (!gst_element_link_many(m_source, m_videoConvert, m_sourceCaps, m_tee, NULL))

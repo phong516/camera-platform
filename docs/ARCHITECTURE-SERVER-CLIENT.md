@@ -322,7 +322,7 @@ camera-platform/
 |
 |-- server/                     # -> camera-server   (headless, never links Qt)
 |   |-- CMakeLists.txt          # static lib `camera_server_lib` + executable
-|   |-- main.cpp                # gst_init / run / gst_deinit, no QApplication
+|   |-- main.cpp                # entry point: initialize / run / stop, no QApplication
 |   |-- Application.{hpp,cpp}   # owns the pipeline + GMainLoop + signal sources
 |   `-- CloudStreamer.hpp       # interface only, Phase 8
 |

@@ -122,10 +122,10 @@ Startup order in `Application::initialize()` matters:
 6. attach the pipeline bus watch
 7. attach the RTSP server source to the same context
 
-Shutdown: `gst_deinit()` is deliberately not called from `~Application` (the
-destructor body runs before member teardown, which still touches Gst objects).
-The current `main.cpp` does not call it either; cleanup is left to process exit.
-If you add it, call it only after the `Application` object is fully destroyed.
+Shutdown: `gst_deinit()` is not called. `~Application` runs before member
+teardown (which still touches Gst objects), and GStreamer cleanup is left to
+process exit. If you add `gst_deinit()`, call it only after the `Application`
+object is fully destroyed.
 
 ## Conventions
 

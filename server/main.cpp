@@ -1,5 +1,4 @@
-#include <gst/gst.h>
-#include <thread>
+#include <iostream>
 
 #include "ApiController.hpp"
 #include "Application.hpp"
@@ -12,14 +11,21 @@
 int main(int argc, char *argv[])
 {
     Application app;
-    app.initialize(argc, argv);
+    if (!app.initialize(argc, argv))
+    {
+        std::cerr << "Failed to initialize server\n";
+        return 1;
+    }
 
     WebServer server;
-
     ApiController api(app);
     api.registerRoutes(server);
+    if (!server.start(proto::kControlPort))
+    {
+        std::cerr << "Failed to start web server on port " << proto::kControlPort << '\n';
+        return 1;
+    }
 
-    server.start();
     app.run();
     server.stop();
     return 0;
