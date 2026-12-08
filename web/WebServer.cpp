@@ -1,13 +1,12 @@
 #include "WebServer.hpp"
 #include "HttpMessage.hpp"
 #include <arpa/inet.h>
-#include <asm-generic/socket.h>
-#include <bits/types/struct_timeval.h>
 #include <cerrno>
 #include <cstddef>
 #include <iostream>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 
 WebServer::~WebServer()
@@ -39,8 +38,10 @@ bool WebServer::start(std::uint16_t port)
         return false;
     }
 
-    struct sockaddr_in addr = {
-        .sin_family = AF_INET, .sin_port = htons(m_port), .sin_addr = {.s_addr = htonl(INADDR_ANY)}};
+    struct sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(m_port);
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
     socklen_t addrLen = sizeof(addr);
 
     if (bind(m_listenFd, reinterpret_cast<const struct sockaddr *>(&addr), addrLen) == -1)
@@ -50,12 +51,16 @@ bool WebServer::start(std::uint16_t port)
             std::cerr << "Port is already in use\n";
         }
         std::cerr << "Failed to bind\n";
+        close(m_listenFd);
+        m_listenFd = -1;
         return false;
     }
 
-    if (listen(m_listenFd, 1) == -1)
+    if (listen(m_listenFd, 16) == -1)
     {
         std::cerr << "Failed to listen\n";
+        close(m_listenFd);
+        m_listenFd = -1;
         return false;
     }
 
@@ -114,7 +119,8 @@ void WebServer::run()
         {
             continue;
         }
-        struct timeval tv = {.tv_sec = CONNECTION_TIMEOUT_SECOND};
+        struct timeval tv{};
+        tv.tv_sec = CONNECTION_TIMEOUT_SECOND;
         if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, static_cast<socklen_t>(sizeof(tv))) == -1)
         {
             std::cerr << "Failed to setsockopt\n";
@@ -122,11 +128,11 @@ void WebServer::run()
             continue;
         }
 
-        std::string raw{""};
+        std::string raw;
         char buf[BUFFER_SIZE]{};
         while (raw.size() < BUFFER_SIZE)
         {
-            int n = recv(fd, buf, BUFFER_SIZE - raw.size(), 0);
+            const ssize_t n = recv(fd, buf, BUFFER_SIZE - raw.size(), 0);
             if (n > 0)
             {
                 raw.append(buf, static_cast<std::size_t>(n));
@@ -134,19 +140,17 @@ void WebServer::run()
                 {
                     break;
                 }
+                continue;
             }
             if (n == 0)
             {
                 break;
             }
-            if (n < 0)
+            if (errno == EINTR)
             {
-                if (errno == EINTR || errno == EAGAIN)
-                {
-                    continue;
-                }
-                break;
+                continue;
             }
+            break;
         }
 
         HttpRequest req;
@@ -166,10 +170,10 @@ void WebServer::run()
         std::size_t sent{0};
         while (sent < out.size())
         {
-            ssize_t s = send(fd, out.c_str(), out.size() - sent, 0);
+            ssize_t s = send(fd, out.c_str() + sent, out.size() - sent, MSG_NOSIGNAL);
             if (s < 0)
             {
-                if (errno == EINTR || errno == EAGAIN)
+                if (errno == EINTR)
                 {
                     continue;
                 }

@@ -17,8 +17,6 @@ using HttpHandler = std::function<HttpResponse(const HttpRequest &)>;
 
 /// Minimal single-threaded HTTP/1.1 server built directly on POSIX sockets.
 ///
-/// STATUS: header only. WebServer.cpp is the implementation task.
-///
 /// Contract for WebServer.cpp:
 ///   - start(): socket() -> SO_REUSEADDR -> bind() -> listen(16) -> spawn run()
 ///     in m_thread; return false on any failure and leave m_listenFd == -1
