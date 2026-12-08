@@ -19,7 +19,7 @@ std::vector<std::string_view> extractPathSegment(std::string_view path, const st
 
     path.remove_prefix(prefix.size());
 
-    if (path.front() == delimiter)
+    if (!path.empty() && path.front() == delimiter)
     {
         path.remove_prefix(1);
     }

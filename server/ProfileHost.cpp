@@ -59,6 +59,13 @@ PipelineOutcome ProfileHost::setupPipeline()
     gst_bin_add_many(GST_BIN(m_pipeline), m_source, m_videoConvert, m_sourceCaps, m_tee, NULL);
     if (!gst_element_link_many(m_source, m_videoConvert, m_sourceCaps, m_tee, NULL))
     {
+        // The bin owns the elements once added. Clear the borrowed pointers so
+        // cleanup() releases only the pipeline and does not unref them twice.
+        m_source = nullptr;
+        m_videoConvert = nullptr;
+        m_sourceCaps = nullptr;
+        m_tee = nullptr;
+        cleanup();
         return PipelineOutcome::failure("Failed to link GStreamer elements");
     }
 
@@ -76,10 +83,16 @@ PipelineOutcome ProfileHost::setupPipeline()
         GstPad *teePad = gst_element_request_pad_simple(m_tee, "src_%u");
         GstPad *binPad = gst_element_get_static_pad(bin, "sink");
 
-        if (gst_pad_link(teePad, binPad) != GST_PAD_LINK_OK)
+        if (!teePad || !binPad || gst_pad_link(teePad, binPad) != GST_PAD_LINK_OK)
         {
-            gst_object_unref(binPad);
-            gst_object_unref(teePad);
+            if (binPad)
+            {
+                gst_object_unref(binPad);
+            }
+            if (teePad)
+            {
+                gst_object_unref(teePad);
+            }
             cleanup();
             return PipelineOutcome::failure("Failed to link tee pad to profile bin sink pad");
         }
@@ -218,6 +231,7 @@ PipelineOutcome ProfileHost::attachBusWatch(GMainContext *context, PipelineEvent
     m_busSource = gst_bus_create_watch(bus);
     if (!m_busSource)
     {
+        gst_object_unref(bus);
         return PipelineOutcome::failure("Failed to create bus watch");
     }
     m_appCallback = callback;

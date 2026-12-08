@@ -40,9 +40,13 @@ GstElement *ProfileBin::createElement()
 
     if (!m_bin || !m_valve || !m_appSink || !queue || !scale || !capsFilter || !enc)
     {
-        g_clear_object(&m_bin);
-        g_clear_object(&m_valve);
-        g_clear_object(&m_appSink);
+        gst_clear_object(&queue);
+        gst_clear_object(&scale);
+        gst_clear_object(&capsFilter);
+        gst_clear_object(&enc);
+        gst_clear_object(&m_bin);
+        gst_clear_object(&m_valve);
+        gst_clear_object(&m_appSink);
         return nullptr;
     }
 
