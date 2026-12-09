@@ -9,6 +9,7 @@ public:
     ~CameraVideoSource() override = default;
 
     GstElement *createElement() override;
+    std::vector<SourceResolution> resolutions() override { return {{640, 360}}; }
 
 private:
     GstElement *m_source{nullptr};

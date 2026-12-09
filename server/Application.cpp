@@ -1,7 +1,8 @@
 #include "server/Application.hpp"
 #include "video/PipelineTypes.hpp"
-#include "video/TestVideoSource.hpp"
+#include "video/TcpVideoSource.hpp"
 #include <glib-unix.h>
+#include <algorithm>
 #include <iostream>
 #include <memory>
 
@@ -69,7 +70,22 @@ bool Application::initialize(int argc, char **argv)
     // are attached to it, and a null context silently means "no handler".
     m_context = g_main_context_new();
     m_mainLoop = g_main_loop_new(m_context, FALSE);
-    std::unique_ptr<VideoSource> videoSource = std::make_unique<TestVideoSource>();
+    std::unique_ptr<VideoSource> videoSource = std::make_unique<TcpVideoSource>();
+    const auto resolutions = videoSource->resolutions();
+    std::vector<ProfileInfo> catalog;
+    for (std::size_t i = 0; i < resolutions.size(); ++i)
+    {
+        ProfileInfo profile = kDefaultCatalog[std::min(i, kDefaultCatalog.size() - 1)];
+        if (i >= kDefaultCatalog.size())
+        {
+            profile.name = "profile-" + std::to_string(i + 1);
+            profile.url = proto::rtspUrlFor(proto::kRtspPort, profile.name);
+        }
+        profile.width = resolutions[i].width;
+        profile.height = resolutions[i].height;
+        catalog.push_back(std::move(profile));
+    }
+    m_host.setProfiles(std::move(catalog));
     if (!installSignalHandlers())
     {
         std::cerr << "Signal handlers not installed: Ctrl+C will use the default (kill) action." << std::endl;

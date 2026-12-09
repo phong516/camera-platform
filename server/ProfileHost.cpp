@@ -11,10 +11,7 @@
 
 ProfileHost::ProfileHost(std::vector<ProfileInfo> profiles)
 {
-    for (const ProfileInfo &profile : profiles)
-    {
-        m_profileBins.push_back(std::make_unique<ProfileBin>(profile));
-    }
+    setProfiles(std::move(profiles));
 }
 
 ProfileHost::~ProfileHost()
@@ -26,6 +23,16 @@ ProfileHost::~ProfileHost()
 PipelineOutcome ProfileHost::setVideoSource(std::unique_ptr<VideoSource> source)
 {
     m_videoSource.reset(source.release());
+    return PipelineOutcome::success();
+}
+
+PipelineOutcome ProfileHost::setProfiles(std::vector<ProfileInfo> profiles)
+{
+    if (m_pipeline)
+        return PipelineOutcome::failure("Pipeline already set up");
+    m_profileBins.clear();
+    for (const auto &profile : profiles)
+        m_profileBins.push_back(std::make_unique<ProfileBin>(profile));
     return PipelineOutcome::success();
 }
 

@@ -36,6 +36,7 @@ public:
     ProfileHost &operator=(ProfileHost &&) = delete;
 
     PipelineOutcome setVideoSource(std::unique_ptr<VideoSource> source);
+    PipelineOutcome setProfiles(std::vector<ProfileInfo> profiles);
     PipelineOutcome setupPipeline();
 
     /// Moves the pipeline to PLAYING and then closes every profile valve, so
