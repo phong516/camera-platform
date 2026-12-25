@@ -1,0 +1,232 @@
+#!/usr/bin/env bash
+# Start the WSL MJPEG relay and the Windows webcam publisher with one command.
+#
+# Run in WSL:
+#   win-cam-stream              # start relay + Windows capture, stay running
+#   win-cam-stream --stop       # stop camera capture and relay
+#
+# Viewer (run in WSL anytime while the script is running):
+#   gst-launch-1.0 -e tcpclientsrc host=127.0.0.1 port=5001 \
+#     ! jpegparse ! jpegdec ! videoconvert ! autovideosink sync=false
+#
+# Environment overrides:
+#   SIZE=640x360              capture size (640x360, 640x480, 1280x720)
+#   FPS=30                    requested frame rate
+#   DEVICE="HD User Facing"   DirectShow device name
+#   WIN_FFMPEG="C:\...\ffmpeg.exe"
+#   NO_DETACH=1               don't try to detach the camera from usbipd
+
+set -euo pipefail
+
+SIZE="${SIZE:-640x360}"
+FPS="${FPS:-30}"
+DEVICE="${DEVICE:-HD User Facing}"
+WIN_FFMPEG="${WIN_FFMPEG:-C:\\Users\\phong\\stremio\\stremio-shell\\windows\\ffmpeg.exe}"
+NO_DETACH="${NO_DETACH:-0}"
+
+PUBLISH_PORT=5000
+VIEW_PORT=5001
+RELAY_LOG="${TMPDIR:-/tmp}/win-cam-stream.log"
+WIN_LOG="${TMPDIR:-/tmp}/win-cam-stream-win.log"
+WIN_TMP_WIN='C:\Users\phong\AppData\Local\Temp'
+WIN_PIDFILE_WIN="$WIN_TMP_WIN\\win-cam-stream.pid"
+WIN_PIDFILE_WSL="/mnt/c/Users/phong/AppData/Local/Temp/win-cam-stream.pid"
+VIEWER_CMD="gst-launch-1.0 -e tcpclientsrc host=127.0.0.1 port=$VIEW_PORT ! jpegparse ! jpegdec ! videoconvert ! autovideosink sync=false"
+
+RELAY_PID=""
+PS_PID=""
+CLEANED=0
+
+die() { echo "win-cam-stream: $*" >&2; exit 1; }
+
+usage() {
+  cat <<EOF
+Usage: win-cam-stream [--stop] [--help]
+
+Starts the MJPEG relay in WSL and the Windows webcam capture in one go.
+Stays in the foreground. Ctrl-C stops the capture and the relay.
+
+  --stop    stop a running capture and relay, then exit
+
+Viewer (run in WSL anytime):
+  $VIEWER_CMD
+
+Environment overrides:
+  SIZE=640x360              capture size (640x360, 640x480, 1280x720)
+  FPS=30                    requested frame rate
+  DEVICE="HD User Facing"   DirectShow device name
+  WIN_FFMPEG="C:\\...\\ffmpeg.exe"
+  NO_DETACH=1               don't try to detach the camera from usbipd
+EOF
+}
+
+port_open() {
+  ss -ltn "sport = :$1" 2>/dev/null | grep -q LISTEN
+}
+
+winpid_alive() {
+  local pid="$1"
+  [[ -n "$pid" ]] || return 1
+  powershell.exe -NoProfile -Command \
+    "if (Get-Process -Id $pid -ErrorAction SilentlyContinue) { 'alive' }" \
+    2>/dev/null | grep -q alive
+}
+
+cleanup() {
+  [[ "$CLEANED" == 1 ]] && return 0
+  CLEANED=1
+  trap - EXIT INT TERM HUP
+
+  local winpid=""
+  if [[ -f "$WIN_PIDFILE_WSL" ]]; then
+    winpid="$(tr -d '\r\n' < "$WIN_PIDFILE_WSL" 2>/dev/null || true)"
+  fi
+  if [[ -n "$winpid" ]]; then
+    timeout 3 /mnt/c/Windows/System32/taskkill.exe /PID "$winpid" /T /F >/dev/null 2>&1 || true
+  fi
+  rm -f "$WIN_PIDFILE_WSL"
+
+  [[ -n "$PS_PID" ]] && kill "$PS_PID" 2>/dev/null || true
+  [[ -n "$RELAY_PID" ]] && kill "$RELAY_PID" 2>/dev/null || true
+  sleep 0.3
+  [[ -n "$PS_PID" ]] && kill -9 "$PS_PID" 2>/dev/null || true
+  [[ -n "$RELAY_PID" ]] && kill -9 "$RELAY_PID" 2>/dev/null || true
+  return 0
+}
+
+stop_all() {
+  trap - EXIT INT TERM HUP
+  local winpid=""
+  if [[ -f "$WIN_PIDFILE_WSL" ]]; then
+    winpid="$(tr -d '\r\n' < "$WIN_PIDFILE_WSL" 2>/dev/null || true)"
+  fi
+  if [[ -n "$winpid" ]]; then
+    timeout 3 /mnt/c/Windows/System32/taskkill.exe /PID "$winpid" /T /F >/dev/null 2>&1 || true
+  fi
+  rm -f "$WIN_PIDFILE_WSL"
+  fuser -k "$PUBLISH_PORT/tcp" "$VIEW_PORT/tcp" >/dev/null 2>&1 || true
+}
+
+case "${1:-}" in
+  -h|--help) usage; exit 0 ;;
+  --stop) stop_all; echo "Camera and relay stopped."; exit 0 ;;
+  "") ;;
+  *) usage >&2; die "unknown option: $1" ;;
+esac
+
+command -v win-cam-relay >/dev/null || die "win-cam-relay not found in PATH"
+command -v powershell.exe >/dev/null || die "Windows interop (powershell.exe) not available"
+command -v ss >/dev/null || die "ss not found"
+command -v setsid >/dev/null || die "setsid not found"
+
+trap cleanup EXIT
+trap 'cleanup; echo; echo "Stopped."; exit 130' INT TERM HUP
+
+# --- Make sure the camera is on the Windows side -------------------------
+if [[ "$NO_DETACH" != "1" ]]; then
+  usbip_row="$(powershell.exe -NoProfile -Command 'usbipd list' 2>/dev/null \
+    | tr -d '\r' | grep -i '04f2:b64f' || true)"
+  if [[ "$usbip_row" == *Attached* ]]; then
+    busid="$(awk '{print $1}' <<<"$usbip_row")"
+    echo "Detaching camera $busid from WSL..."
+    powershell.exe -NoProfile -Command "usbipd detach --busid $busid" >/dev/null \
+      || die "usbipd detach failed; detach the camera manually"
+    sleep 2
+  fi
+fi
+
+# Convert C:\... to /mnt/c/... so the common case needs no PowerShell call.
+win_to_wsl() {
+  local p="${1//\\//}"
+  if [[ "$p" =~ ^([A-Za-z]):/(.*)$ ]]; then
+    printf '/mnt/%s/%s\n' "${BASH_REMATCH[1],,}" "${BASH_REMATCH[2]}"
+  fi
+}
+ffmpeg_wsl="$(win_to_wsl "$WIN_FFMPEG")"
+if [[ -z "$ffmpeg_wsl" || ! -f "$ffmpeg_wsl" ]]; then
+  powershell.exe -NoProfile -Command "Test-Path '$WIN_FFMPEG'" 2>/dev/null \
+    | tr -d '\r' | grep -qi true \
+    || die "Windows ffmpeg not found at $WIN_FFMPEG (set WIN_FFMPEG=...)"
+fi
+
+WSL_IP="$(ip -4 route get 1.1.1.1 2>/dev/null \
+  | awk '{for (i = 1; i <= NF; i++) if ($i == "src") { print $(i + 1); exit }}')"
+[[ -n "$WSL_IP" ]] || WSL_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
+[[ -n "$WSL_IP" ]] || die "could not determine the WSL IP address"
+
+# --- Stop a publisher left over from an earlier run ----------------------
+old_winpid=""
+if [[ -f "$WIN_PIDFILE_WSL" ]]; then
+  old_winpid="$(tr -d '\r\n' < "$WIN_PIDFILE_WSL" 2>/dev/null || true)"
+fi
+if [[ -n "$old_winpid" ]] && winpid_alive "$old_winpid"; then
+  echo "Stopping previous Windows capture (pid $old_winpid)..."
+  timeout 3 /mnt/c/Windows/System32/taskkill.exe /PID "$old_winpid" /T /F >/dev/null 2>&1 || true
+  sleep 1
+fi
+rm -f "$WIN_PIDFILE_WSL"
+
+# --- Start the relay (or reuse one that is already listening) ------------
+if port_open "$PUBLISH_PORT" && port_open "$VIEW_PORT"; then
+  echo "Using existing relay on ports $PUBLISH_PORT/$VIEW_PORT."
+else
+  if port_open "$PUBLISH_PORT" || port_open "$VIEW_PORT"; then
+    die "port $PUBLISH_PORT or $VIEW_PORT is half-open; run 'win-cam-stream --stop' first"
+  fi
+  echo "Starting relay..."
+  setsid win-cam-relay >"$RELAY_LOG" 2>&1 < /dev/null &
+  RELAY_PID=$!
+
+  ready=0
+  for _ in {1..50}; do
+    if port_open "$PUBLISH_PORT" && port_open "$VIEW_PORT"; then
+      ready=1
+      break
+    fi
+    kill -0 "$RELAY_PID" 2>/dev/null || break
+    sleep 0.1
+  done
+
+  if [[ "$ready" != 1 ]]; then
+    cat "$RELAY_LOG" >&2 2>/dev/null || true
+    die "relay failed to start (ports $PUBLISH_PORT/$VIEW_PORT in use?)"
+  fi
+  echo "Relay listening: publish $PUBLISH_PORT, view $VIEW_PORT."
+fi
+
+# --- Start native MJPEG capture on Windows -------------------------------
+echo "Starting Windows capture: $DEVICE, $SIZE @ ${FPS}fps -> tcp://$WSL_IP:$PUBLISH_PORT"
+powershell.exe -NoProfile -Command \
+  "\$PID | Set-Content '$WIN_PIDFILE_WIN'; & '$WIN_FFMPEG' -hide_banner -loglevel warning -f dshow -vcodec mjpeg -video_size '$SIZE' -framerate '$FPS' -i 'video=$DEVICE' -c:v copy -f mjpeg 'tcp://$WSL_IP:$PUBLISH_PORT'" \
+  >"$WIN_LOG" 2>&1 &
+PS_PID=$!
+
+for _ in {1..50}; do
+  [[ -s "$WIN_PIDFILE_WSL" ]] && break
+  sleep 0.1
+done
+
+winpid="$(tr -d '\r\n' < "$WIN_PIDFILE_WSL" 2>/dev/null || true)"
+[[ -n "$winpid" ]] || { cat "$WIN_LOG" >&2 2>/dev/null || true; die "Windows capture failed to start"; }
+
+sleep 3
+if ! winpid_alive "$winpid"; then
+  echo "--- Windows capture log ---" >&2
+  cat "$WIN_LOG" >&2 2>/dev/null || true
+  die "Windows capture exited; camera busy or blocked by privacy settings?"
+fi
+
+echo
+echo "Streaming. Viewer (run in WSL anytime):"
+echo "  $VIEWER_CMD"
+echo
+echo "Press Ctrl-C to stop."
+echo
+
+rc=0
+wait "$PS_PID" || rc=$?
+# If the relay is gone, the capture was probably stopped on purpose.
+if [[ "$rc" != 0 ]] && port_open "$PUBLISH_PORT"; then
+  echo "Windows capture exited with code $rc." >&2
+  tail -n 8 "$WIN_LOG" >&2 2>/dev/null || true
+fi
